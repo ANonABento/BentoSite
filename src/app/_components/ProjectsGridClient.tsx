@@ -5,7 +5,6 @@ import type { ReactNode } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Viewfinder } from '@/components/Viewfinder/Viewfinder';
 import { TrayFill } from './TrayFill';
-import { DepthTuner } from './DepthTuner';
 import type { ViewfinderProject } from '@/components/Viewfinder/types';
 import { InfoCard, IntroCard, ProjectCard, type InfoContent, type IntroProfile } from '@/components/BentoGrid/cards';
 import {
@@ -84,10 +83,6 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
   // Every card goes on the board once; the board repeats it in every direction.
   const cards = useMemo<CardData[]>(() => [INTRO, CONTACT, ...projects], [projects]);
   const renderCard = useMemo(() => makeRenderCard(profile, info), [profile, info]);
-  // `/?flat` shows the board without depth, to compare.
-  const [depth] = useState(() => !new URLSearchParams(window.location.search).has('flat'));
-  // `/?tune` adds sliders for the depth knobs.
-  const [tune] = useState(() => depth && new URLSearchParams(window.location.search).has('tune'));
 
   // Clicking a project opens it in the viewfinder over the board. The URL
   // follows (`/?project=<id>`), so the link can be shared and Back closes it.
@@ -142,10 +137,8 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
         breadcrumb="bentOS / Kevin Jiang"
         renderCard={renderCard}
         spotlight
-        depth={depth}
       />
       <TrayFill />
-      {tune && <DepthTuner />}
       <AnimatePresence>
         {open && <Viewfinder key={open.id} project={details[open.id]} origin={open.origin} onClose={close} />}
       </AnimatePresence>

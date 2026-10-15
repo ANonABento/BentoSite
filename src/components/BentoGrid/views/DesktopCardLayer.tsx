@@ -21,8 +21,6 @@ interface DesktopCardLayerProps {
   /** While set, cards it rejects (by instance id) are darkened, light up under the pointer, and still open on click. */
   spotlit: ((instance: string, card: CardData) => boolean) | null;
   renderCard?: RenderCard;
-  /** Depth mode: an unlit card sits in shadow (lit by the lamp under the pointer) instead of fading. */
-  depth?: boolean;
   onCardClick: (card: CardData, layout: CardPosition) => void;
 }
 
@@ -45,7 +43,6 @@ export function DesktopCardLayer({
   dimmed,
   spotlit,
   renderCard,
-  depth = false,
   onCardClick,
 }: DesktopCardLayerProps) {
   return (
@@ -67,17 +64,10 @@ export function DesktopCardLayer({
         if (renderCard) {
           const faded = dimmed.has(cardData.id);
           const dark = !faded && spotlit !== null && !spotlit(cardId, cardData);
-          const shade = depth
-            ? `depth-group ${faded ? 'opacity-15' : dark ? 'depth-unlit' : ''}`
-            : faded
-              ? 'opacity-15'
-              : dark
-                ? 'opacity-20 hover:opacity-100 hover:duration-200'
-                : '';
           return (
             <div
               key={key}
-              className={`transition-opacity duration-500 ${shade}`}
+              className={`transition-opacity duration-500 ${faded ? 'opacity-15' : dark ? 'opacity-20 hover:opacity-100 hover:duration-200' : ''}`}
               style={{ pointerEvents: faded ? 'none' : undefined }}
             >
               {renderCard(

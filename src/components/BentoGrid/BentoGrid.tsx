@@ -30,8 +30,6 @@ export interface BentoGridProps extends GridConfig {
   renderCard?: RenderCard;
   /** Desktop: open with only the intro and contact lit; projects light up under the pointer. */
   spotlight?: boolean;
-  /** Desktop: cards are slabs in a tray lit by a lamp under the pointer, tilting toward it. */
-  depth?: boolean;
 }
 
 // =============================================================================
@@ -49,7 +47,6 @@ export function BentoGrid({
   breadcrumb,
   renderCard,
   spotlight,
-  depth,
 }: BentoGridProps) {
   const windowSize = useWindowSize();
   const isMobile = windowSize.width < MOBILE.BREAKPOINT;
@@ -92,7 +89,6 @@ export function BentoGrid({
       renderCard={renderCard}
       onBack={onBack}
       spotlight={spotlight}
-      depth={depth}
     />
   );
 }

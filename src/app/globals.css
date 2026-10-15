@@ -245,191 +245,63 @@ body {
 .no-scrollbar::-webkit-scrollbar,
 .scrollbar-hide::-webkit-scrollbar { display: none; }
 
-/* ---------- Depth (the board's `depth` prop) ----------
- * The board is a tray of slabs under a lamp that follows the pointer.
- * useBoardDepth writes the lamp's position each frame: --px/--py (screen
- * px) and --tilt-x/-y on the board, --lx/--ly (canvas units) on the card
- * plane. Each card knows its centre and half-size (--cx/--cy, --hw/--hh),
- * so it shades itself: a shadow cast away from the lamp, the rim facing
- * the lamp lit, and slabs further off falling into the dark.
- *
- * The --depth-* knobs (defaults in core/depthTuning) can be dialled live
- * with /?tune.
+/* ---------- Slabs (BaseCard) ----------
+ * Each card is a slab sitting in the tray: a dark edge under it, a soft
+ * shadow, and a faint lit rim on top. Ones you can open lift on hover and
+ * give when pressed. Only transform and opacity animate, so it stays smooth
+ * on any machine.
  */
-@property --unlit {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
-}
-
-@property --lift {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
-}
-
-:root {
-  --depth-perspective: 1500px;
-  /* Slab thickness and hover lift, in canvas px. */
-  --depth-thick: 10;
-  --depth-lift: 30;
-  /* Strength of the shadow each slab casts at rest, 0–1. */
-  --depth-shadow: 0.6;
-  /* How much the slab's own edge shades its face on the lamp's side, 0–1. */
-  --depth-recess: 0.35;
-  /* How dark slabs far from the lamp get, 0–1, and where the dark starts (canvas px). */
-  --depth-falloff: 0.5;
-  --depth-reach: 320;
-  /* The lamp's height over the tray, in canvas px: lower throws longer shadows. */
-  --depth-lamp: 700;
-}
-
-.depth-board {
-  /* The tray floor catches the lamp too. */
-  background:
-    radial-gradient(
-      620px circle at var(--px, 50%) var(--py, 40%),
-      color-mix(in srgb, var(--color-wall) 70%, #8a6a52),
-      transparent 70%
-    ),
-    var(--board-bg);
-}
-
-.depth-lens {
-  perspective: var(--depth-perspective);
-  perspective-origin: 50% 50%;
-}
-
-.depth-tilt {
-  transform-style: preserve-3d;
-  transform-origin: 50% 50%;
-  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
-}
-
-/* Docked, the search card sits on the tray like a slab; stuck to an edge it's a flat control. */
-.depth-tilt-docked {
-  transform: rotateX(calc(var(--tilt-x, 0deg) * var(--docked, 1))) rotateY(calc(var(--tilt-y, 0deg) * var(--docked, 1)))
-    translateZ(calc(var(--depth-thick) * var(--docked, 1) * 1px));
-}
-
-.depth-3d,
-.depth-group,
-.depth-card,
-.depth-body {
-  transform-style: preserve-3d;
-}
-
-.depth-card {
-  /* From the lamp to this card's centre, in canvas units. */
-  --dx: calc(var(--cx) - var(--lx, 0));
-  --dy: calc(var(--cy) - var(--ly, 0));
-  --r: max(hypot(var(--dx), var(--dy)), 1);
-  --ux: calc(var(--dx) / var(--r));
-  --uy: calc(var(--dy) / var(--r));
-  /* 0 right under the lamp, toward 1 at a raking angle. */
-  --slant: calc(var(--r) / (var(--r) + var(--depth-lamp) * 0.55));
-  /* How far into the dark the slab sits. */
-  --fall: clamp(0, calc((var(--r) - var(--depth-reach)) / 1100), 1);
-  /* The slab's top face over the floor, in canvas px. */
-  --h: calc(var(--depth-thick) + var(--lift) * var(--depth-lift));
-  transition: --lift 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
-}
-
-/* The slab and its sides rise together; the face sits a slab's thickness up. */
-.depth-body {
-  position: absolute;
-  inset: 0;
-  transform: translateZ(calc(var(--lift) * var(--depth-lift) * 1px));
-}
-
-.depth-liftable:hover {
-  --lift: 1;
-}
-
-/* Pressed, the slab gives a little. */
-.depth-liftable:active {
-  --lift: -0.3;
-}
-
-.depth-slab {
+.slab {
   position: relative;
-  height: 100%;
-  width: 100%;
-  transform: translateZ(calc(var(--depth-thick) * 1px));
-}
-
-/* The slab's thickness: rounded layers stacked under the face, so its edge shows as the tray tilts. */
-.depth-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: #0c0908;
-  transform: translateZ(calc(var(--depth-thick) * var(--z) * 1px));
-}
-
-.depth-layer:last-child {
-  /* The lip just under the face catches a little light. */
-  background: #241d1a;
-}
-
-.depth-light {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  /* The lamp's sheen at its spot on the slab, then the falloff (and the
-     spotlight's dark) as a flat wash over everything. */
-  background:
-    radial-gradient(
-      calc(380px + var(--lift) * 160px) circle at calc((var(--lx, 0) - var(--cx) + var(--hw)) * 1px)
-        calc((var(--ly, 0) - var(--cy) + var(--hh)) * 1px),
-      rgb(255 232 205 / calc(0.07 + var(--lift) * 0.06)),
-      transparent 70%
-    ),
-    linear-gradient(
-      rgb(8 6 5 / calc(max(var(--fall) * var(--depth-falloff), var(--unlit) * (0.62 + var(--fall) * 0.3)) * (1 - max(var(--lift), 0)))),
-      rgb(8 6 5 / calc(max(var(--fall) * var(--depth-falloff), var(--unlit) * (0.62 + var(--fall) * 0.3)) * (1 - max(var(--lift), 0))))
-    );
+  border-radius: var(--slab-radius);
   box-shadow:
-    /* The rim nearest the lamp shades the face's near edge... */
-    inset calc(var(--ux) * var(--slant) * 16px * var(--depth-recess)) calc(var(--uy) * var(--slant) * 16px * var(--depth-recess)) 18px -6px
-      rgb(0 0 0 / calc(0.7 * var(--depth-recess))),
-    /* ...and the far rim catches the light. */
-    inset calc(var(--ux) * -1.5px) calc(var(--uy) * -1.5px) 0 rgb(255 236 214 / calc(0.05 + (1 - var(--slant)) * 0.14));
-  transition: --unlit 450ms ease;
+    0 3px 0 #0a0807,
+    0 6px 14px -6px rgb(0 0 0 / 0.6);
+  transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.depth-unlit {
-  --unlit: 1;
-}
-
-.depth-unlit .depth-liftable:hover {
-  --unlit: 0;
-}
-
-/* The shadow the slab casts away from the lamp: longer the higher it is. */
-.depth-cast {
+/* The lit rim along the top edge, over the card's face. */
+.slab::before {
+  content: '';
   position: absolute;
   inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 0 rgb(255 236 214 / 0.07);
   pointer-events: none;
-  --off: calc(var(--h) / var(--depth-lamp));
-  box-shadow: calc(clamp(-60, var(--dx) * var(--off), 60) * 1px) calc(clamp(-60, var(--dy) * var(--off), 60) * 1px + var(--h) * 0.25px)
-    calc(8px + var(--h) * 0.9px) calc(var(--h) * -0.1px) rgb(0 0 0 / 0.8);
 }
 
-/* On the floor, under the neighbours. */
-.depth-cast-floor {
-  transform: translateZ(0.5px);
-  opacity: var(--depth-shadow);
+/* The lifted shadow, drawn once and faded in. */
+.slab-lift::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: 0 18px 32px -10px rgb(0 0 0 / 0.75);
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+  pointer-events: none;
 }
 
-/* Lifted, it falls across the neighbours' faces too. */
-.depth-cast-high {
-  transform: translateZ(calc(var(--depth-thick) * 1px + 0.5px));
-  opacity: clamp(0, var(--lift), 1);
+@media (hover: hover) {
+  .slab-lift:hover {
+    transform: translateY(-4px);
+  }
+
+  .slab-lift:hover::after {
+    opacity: 1;
+  }
+}
+
+.slab-lift:active {
+  transform: translateY(1px);
+  transition-duration: 80ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .depth-card {
+  .slab,
+  .slab-lift::after {
     transition: none;
   }
 }
