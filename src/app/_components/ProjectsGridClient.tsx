@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { Viewfinder } from '@/components/Viewfinder/Viewfinder';
 import { TrayFill } from './TrayFill';
+import { LidIntro } from './LidIntro';
 import type { ViewfinderProject } from '@/components/Viewfinder/types';
 import { InfoCard, IntroCard, ProjectCard, type InfoContent, type IntroProfile } from '@/components/BentoGrid/cards';
 import {
@@ -29,6 +30,8 @@ export interface ProjectsGridProps {
   info: InfoContent;
   /** Each project's viewfinder data, by id. */
   details: Record<string, ViewfinderProject>;
+  /** How the board opens: the tray fill, or (needs depth) a lid lifting off. */
+  intro?: 'fill' | 'lid';
 }
 
 export function makeRenderCard(profile: IntroProfile, info: InfoContent) {
@@ -79,7 +82,7 @@ function projectInUrl(details: Record<string, ViewfinderProject>): string | null
   return id && details[id] ? id : null;
 }
 
-export function ProjectsGridClient({ layout, projects, profile, info, details }: ProjectsGridProps) {
+export function ProjectsGridClient({ layout, projects, profile, info, details, intro = 'fill' }: ProjectsGridProps) {
   // Every card goes on the board once; the board repeats it in every direction.
   const cards = useMemo<CardData[]>(() => [INTRO, CONTACT, ...projects], [projects]);
   const renderCard = useMemo(() => makeRenderCard(profile, info), [profile, info]);
@@ -141,7 +144,7 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
         spotlight
         depth={depth}
       />
-      <TrayFill />
+      {intro === 'lid' && depth ? <LidIntro name={profile.name} /> : <TrayFill />}
       <AnimatePresence>
         {open && <Viewfinder key={open.id} project={details[open.id]} origin={open.origin} onClose={close} />}
       </AnimatePresence>
