@@ -83,6 +83,8 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
   // Every card goes on the board once; the board repeats it in every direction.
   const cards = useMemo<CardData[]>(() => [INTRO, CONTACT, ...projects], [projects]);
   const renderCard = useMemo(() => makeRenderCard(profile, info), [profile, info]);
+  // `/?flat` shows the board without depth, to compare.
+  const [depth] = useState(() => !new URLSearchParams(window.location.search).has('flat'));
 
   // Clicking a project opens it in the viewfinder over the board. The URL
   // follows (`/?project=<id>`), so the link can be shared and Back closes it.
@@ -137,7 +139,7 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
         breadcrumb="bentOS / Kevin Jiang"
         renderCard={renderCard}
         spotlight
-        depth
+        depth={depth}
       />
       <TrayFill />
       <AnimatePresence>
