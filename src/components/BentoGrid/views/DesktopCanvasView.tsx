@@ -21,6 +21,8 @@ import { CloseIcon, RefreshIcon, SearchIcon, ZoomInIcon, ZoomOutIcon } from '@/c
 import type { CardData, CardPosition, CardSizeMode, Rect, RenderCard, ThemeConfig } from '../BentoGrid.types';
 import type { BoardLayout } from '../layout/boardLayout';
 import { DesktopCardLayer } from './DesktopCardLayer';
+import { BoardDepthContext } from '../cards/depth';
+import { useBoardDepth } from '../core/useBoardDepth';
 
 /** Cards keyboard focus can land on: not the search card or the empty docks. */
 function navigable(layouts: Map<string, CardPosition>): Map<string, CardPosition> {
@@ -78,6 +80,8 @@ interface DesktopCanvasViewProps {
   onBack?: () => void;
   /** Open with only the highlights lit (inSpotlight) until the visitor lights the rest. */
   spotlight?: boolean;
+  /** Cards are slabs in a tray lit by a lamp under the pointer, tilting toward it. */
+  depth?: boolean;
 }
 
 export function DesktopCanvasView({
@@ -91,6 +95,7 @@ export function DesktopCanvasView({
   renderCard,
   onBack,
   spotlight = false,
+  depth = false,
 }: DesktopCanvasViewProps) {
   const windowSize = useWindowSize();
   const navigation = useCamera({
@@ -274,6 +279,9 @@ export function DesktopCanvasView({
     };
   }, []);
 
+  const boardRef = useRef<HTMLDivElement>(null);
+  useBoardDepth({ enabled: depth, rootRef, boardRef, camera: navigation.camera, windowSize });
+
 
   // Counts shown to the visitor are projects, not board occupancy: the board
   // shows every card many times over.
@@ -327,7 +335,7 @@ export function DesktopCanvasView({
     <div
       ref={rootRef}
       id="main-content"
-      className={['board-canvas fixed inset-0 isolate overscroll-none', className].filter(Boolean).join(' ')}
+      className={['board-canvas fixed inset-0 isolate overscroll-none', depth && 'depth-board', className].filter(Boolean).join(' ')}
       {...navBindings}
       onWheel={handleWrapperWheel}
       role="application"
@@ -335,15 +343,19 @@ export function DesktopCanvasView({
       tabIndex={-1}
       style={navBindings.style}
     >
-      {/* Canvas layer — clips the transformed card grid */}
-      <div className="absolute inset-0 overflow-hidden">
+      {/* Canvas layer — clips the transformed card grid. In depth mode it's
+          also the lens, and the tray inside tilts toward the pointer. */}
+      <div className={`absolute inset-0 overflow-hidden ${depth ? 'depth-lens' : ''}`}>
+        <div className={depth ? 'depth-tilt absolute inset-0' : 'contents'}>
         <div
-          className="absolute will-change-transform"
+          ref={boardRef}
+          className={`absolute will-change-transform ${depth ? 'depth-3d' : ''}`}
           style={{
             transform,
             transformOrigin: '0 0',
           }}
         >
+          <BoardDepthContext.Provider value={depth}>
           <DesktopCardLayer
             layouts={displayLayouts}
             cardDataMap={board.cardDataMap}
@@ -352,15 +364,23 @@ export function DesktopCanvasView({
             dimmed={board.dimmed}
             spotlit={lit ? null : inSpotlight}
             renderCard={renderCard}
+            depth={depth}
             onCardClick={handleCardClick}
           />
+          </BoardDepthContext.Provider>
+        </div>
         </div>
       </div>
 
       {/* Search overlay — `pointer-events-none` shell lets the canvas underneath
           receive any non-card clicks; the panel itself is `pointer-events-auto`
           but its events bubble up to the gesture handler on the wrapper. */}
-      <div className="absolute inset-0 pointer-events-none z-10">
+      <div
+        className={`absolute inset-0 pointer-events-none z-10 ${depth ? 'depth-lens' : ''}`}
+        // Docked, the search card sits in its compartment, so it tilts with the tray; stuck to an edge it's a flat control.
+        style={depth ? ({ '--docked': 1 - searchState.compression } as React.CSSProperties) : undefined}
+      >
+        <div className={depth ? 'depth-tilt depth-tilt-docked absolute inset-0' : 'contents'}>
         <div
           className="pointer-events-auto absolute"
           style={{ left: shown.x - shown.w / 2, top: shown.y - shown.h / 2, width: shown.w, height: shown.h }}
@@ -418,6 +438,7 @@ export function DesktopCanvasView({
               </div>
             )}
           </div>
+        </div>
         </div>
       </div>
 

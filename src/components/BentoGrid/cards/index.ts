@@ -15,3 +15,4 @@ export { MediaCard, type MediaCardProps } from './MediaCard';
 export { useCardHover } from './useCardHover';
 export { IntroCard, type IntroCardProps, type IntroProfile } from './IntroCard';
 export { InfoCard, type InfoCardProps, type InfoContent } from './InfoCard';
+export { BoardDepthContext } from './depth';

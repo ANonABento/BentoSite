@@ -8,6 +8,7 @@ import type {
 } from 'react';
 import { motion } from 'framer-motion';
 import type { CardPosition, ThemeConfig } from '../BentoGrid.types';
+import { useBoardDepthMode } from './depth';
 
 interface BaseCardProps {
   id: string;
@@ -51,6 +52,7 @@ export function BaseCard({
   onWheel,
 }: BaseCardProps) {
   const isInteractive = Boolean(onClick) || Boolean(href);
+  const depth = useBoardDepthMode();
   const shell = (
     <div
       data-bento-cell
@@ -72,6 +74,18 @@ export function BaseCard({
     </div>
   );
 
+  const face = href ? (
+    <a
+      href={href}
+      aria-label={ariaLabel}
+      className="block h-full w-full no-underline text-inherit"
+    >
+      {shell}
+    </a>
+  ) : (
+    shell
+  );
+
   return (
     <motion.div
       key={id}
@@ -79,11 +93,21 @@ export function BaseCard({
         positionMode,
         isInteractive ? 'cursor-pointer' : 'cursor-default',
         'select-none',
+        depth && 'depth-card',
+        depth && hoverEnabled && 'depth-liftable',
         className,
       ].filter(Boolean).join(' ')}
       style={{
         width: position.width,
         height: position.height,
+        // Depth mode shades each slab from where the lamp is relative to its centre (canvas units).
+        ...(depth &&
+          ({
+            '--cx': position.x + position.width / 2,
+            '--cy': position.y + position.height / 2,
+            '--hw': position.width / 2,
+            '--hh': position.height / 2,
+          } as CSSProperties)),
       }}
       // Mount in place, fully drawn: cards mount as the board pans, and a
       // fade-in there reads as the board loading.
@@ -115,16 +139,18 @@ export function BaseCard({
       onWheel={onWheel}
       aria-label={ariaLabel}
     >
-      {href ? (
-        <a
-          href={href}
-          aria-label={ariaLabel}
-          className="block h-full w-full no-underline text-inherit"
-        >
-          {shell}
-        </a>
+      {depth ? (
+        <>
+          {/* On the tray floor: the shadow the slab casts away from the lamp once it lifts. */}
+          <div aria-hidden className="depth-cast" style={{ borderRadius: theme.card.borderRadius }} />
+          <div className="depth-slab">
+            {face}
+            {/* The lamp on the slab: the compartment walls' shadow, the lit rim, falloff and sheen. */}
+            <div aria-hidden className="depth-light" style={{ borderRadius: theme.card.borderRadius }} />
+          </div>
+        </>
       ) : (
-        shell
+        face
       )}
     </motion.div>
   );

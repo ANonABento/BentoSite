@@ -137,6 +137,7 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
         breadcrumb="bentOS / Kevin Jiang"
         renderCard={renderCard}
         spotlight
+        depth
       />
       <TrayFill />
       <AnimatePresence>
