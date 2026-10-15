@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, type RefObject } from 'react';
 import type { Camera } from '../BentoGrid.types';
+import { depthTuning } from './depthTuning';
 import { screenToCanvas } from './useViewport';
 
-/** How far the tray tilts toward the pointer at the window's edge, in degrees. */
-const MAX_TILT = 3;
+/** Degrees of lean per 1000 px/s of pan (at depthTuning.lean = 1), and the most it leans. */
+const LEAN_PER_SPEED = 1.6;
+const MAX_LEAN = 5;
 /** Per-second easing rate for the tilt and the light (higher is snappier). */
 const TILT_RESPONSE = 6;
 const LIGHT_RESPONSE = 14;
@@ -55,6 +57,9 @@ export function useBoardDepth({
     const target = { x: window.innerWidth / 2, y: window.innerHeight * 0.4 };
     const lamp = { ...target };
     const tilt = { x: 0, y: 0 };
+    // The pan's speed in screen px/s, smoothed, for the lean.
+    const pan = { x: 0, y: 0 };
+    let lastCamera = { ...view.current.camera };
     const written = { px: NaN, py: NaN, lx: NaN, ly: NaN, tx: NaN, ty: NaN };
 
     const onMove = (event: PointerEvent) => {
@@ -74,10 +79,24 @@ export function useBoardDepth({
       lamp.x += (target.x - lamp.x) * lightEase;
       lamp.y += (target.y - lamp.y) * lightEase;
 
+      // While it's panned the tray leans into the motion, like a tray slid across a table.
+      if (dt > 0) {
+        const vx = ((cam.x - lastCamera.x) * cam.zoom) / dt;
+        const vy = ((cam.y - lastCamera.y) * cam.zoom) / dt;
+        const panEase = 1 - Math.exp(-10 * dt);
+        pan.x += (vx - pan.x) * panEase;
+        pan.y += (vy - pan.y) * panEase;
+      }
+      lastCamera = { ...cam };
+      const lean = (speed: number) =>
+        Math.max(-MAX_LEAN, Math.min(MAX_LEAN, (speed / 1000) * LEAN_PER_SPEED * depthTuning.lean));
+
       // Tilt toward the pointer: the side it's on dips away, like pressing on a tray.
       const nx = Math.max(-1, Math.min(1, (target.x / size.width) * 2 - 1));
       const ny = Math.max(-1, Math.min(1, (target.y / size.height) * 2 - 1));
-      const goal = still.matches ? { x: 0, y: 0 } : { x: -ny * MAX_TILT, y: nx * MAX_TILT };
+      const goal = still.matches
+        ? { x: 0, y: 0 }
+        : { x: -ny * depthTuning.tilt - lean(pan.y), y: nx * depthTuning.tilt + lean(pan.x) };
       const tiltEase = 1 - Math.exp(-TILT_RESPONSE * dt);
       tilt.x += (goal.x - tilt.x) * tiltEase;
       tilt.y += (goal.y - tilt.y) * tiltEase;

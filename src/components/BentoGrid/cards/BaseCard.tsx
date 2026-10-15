@@ -10,6 +10,9 @@ import { motion } from 'framer-motion';
 import type { CardPosition, ThemeConfig } from '../BentoGrid.types';
 import { useBoardDepthMode } from './depth';
 
+/** Depth mode: the slab's thickness is drawn as layers at these fractions of it, under the face. */
+const SLAB_LAYERS = [0, 0.2, 0.4, 0.6, 0.8, 0.95];
+
 interface BaseCardProps {
   id: string;
   position: CardPosition;
@@ -141,12 +144,23 @@ export function BaseCard({
     >
       {depth ? (
         <>
-          {/* On the tray floor: the shadow the slab casts away from the lamp once it lifts. */}
-          <div aria-hidden className="depth-cast" style={{ borderRadius: theme.card.borderRadius }} />
-          <div className="depth-slab">
-            {face}
-            {/* The lamp on the slab: the compartment walls' shadow, the lit rim, falloff and sheen. */}
-            <div aria-hidden className="depth-light" style={{ borderRadius: theme.card.borderRadius }} />
+          {/* The shadow the slab casts away from the lamp: on the floor, and across the neighbours once it lifts. */}
+          <div aria-hidden className="depth-cast depth-cast-floor" style={{ borderRadius: theme.card.borderRadius }} />
+          <div aria-hidden className="depth-cast depth-cast-high" style={{ borderRadius: theme.card.borderRadius }} />
+          <div className="depth-body">
+            {SLAB_LAYERS.map((z) => (
+              <div
+                key={z}
+                aria-hidden
+                className="depth-layer"
+                style={{ borderRadius: theme.card.borderRadius, '--z': z } as CSSProperties}
+              />
+            ))}
+            <div className="depth-slab">
+              {face}
+              {/* The lamp on the face: the rim's shade and lit edge, the falloff and the sheen. */}
+              <div aria-hidden className="depth-light" style={{ borderRadius: theme.card.borderRadius }} />
+            </div>
           </div>
         </>
       ) : (
