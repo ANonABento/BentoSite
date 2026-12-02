@@ -103,6 +103,7 @@ export function ProjectCard({
       ) : (
         <>
           <div
+            data-morph-clip
             className="relative min-h-0 flex-1 overflow-hidden"
             // The category colour shows at once; the image fades in over it.
             style={{ background: `color-mix(in srgb, ${hue} 22%, var(--color-cell-raised))` }}
