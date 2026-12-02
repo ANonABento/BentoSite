@@ -2,8 +2,8 @@ import type { CardData, CardSize, GridTheme, ThemeConfig } from './BentoGrid.typ
 
 const GRID_VALUES = {
   cellSize: 220,
-  // The tray's wall thickness, as on the project pages (--spacing-wall).
-  gap: 6,
+  // The tray's walls. Wider than the project pages' (--spacing-wall) so the ink in them reads.
+  gap: 10,
   spawnBuffer: 100,
   // Cards render this far past the viewport, so a fast pan never shows an empty edge.
   despawnBuffer: 600,

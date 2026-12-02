@@ -21,6 +21,8 @@ interface DesktopCardLayerProps {
   dimmed: Set<string>;
   /** While set, cards it rejects (by instance id) are darkened, light up under the pointer, and still open on click. */
   spotlit: ((instance: string, card: CardData) => boolean) | null;
+  /** The board opened in its spotlight: cards carry a lamp shade, which lifts in a ripple when it ends. */
+  spotlightUsed?: boolean;
   /** While set (the intro), cards outside this canvas area are drawn as stand-ins. */
   live: Bounds | null;
   renderCard?: RenderCard;
@@ -59,6 +61,7 @@ export const DesktopCardLayer = memo(function DesktopCardLayer({
   focusedCardId,
   dimmed,
   spotlit,
+  spotlightUsed = false,
   live,
   renderCard,
   onCardClick,
@@ -89,7 +92,7 @@ export const DesktopCardLayer = memo(function DesktopCardLayer({
           return (
             <div
               key={key}
-              className={`transition-opacity duration-500 ${faded ? 'opacity-15' : dark ? 'opacity-40 hover:opacity-100 hover:duration-200' : ''}`}
+              className={`group/lamp transition-opacity duration-500 ${faded ? 'opacity-15' : ''}`}
               style={{ pointerEvents: faded ? 'none' : undefined }}
             >
               {renderCard(
@@ -100,6 +103,7 @@ export const DesktopCardLayer = memo(function DesktopCardLayer({
                 () => onCardClick(cardData, layout),
                 index,
               )}
+              {spotlightUsed && <LampShade layout={layout} radius={theme.card.borderRadius} dark={dark} />}
             </div>
           );
         }
@@ -118,6 +122,33 @@ export const DesktopCardLayer = memo(function DesktopCardLayer({
     </AnimatePresence>
   );
 });
+
+/**
+ * The dark over an unlit card, with a soft hole where the cursor's lamp is
+ * (`useCursorLamp` sets --lx/--ly/--lr). Hovering the card lifts it; when
+ * the board lights up it fades out after --ld, so the lights ripple outward
+ * from the cursor.
+ */
+function LampShade({ layout, radius, dark }: { layout: CardPosition; radius: number; dark: boolean }) {
+  return (
+    <div
+      aria-hidden
+      data-lamp
+      className={`pointer-events-none absolute left-0 top-0 z-[6] transition-opacity ease-out ${
+        dark ? 'opacity-100 duration-300 group-hover/lamp:opacity-0 group-hover/lamp:duration-200' : 'opacity-0 duration-700'
+      }`}
+      style={{
+        width: layout.width,
+        height: layout.height,
+        transform: `translate(${layout.x}px, ${layout.y}px)`,
+        borderRadius: radius,
+        transitionDelay: dark ? '0ms' : 'var(--ld, 0ms)',
+        background:
+          'radial-gradient(circle var(--lr, 420px) at var(--lx, -9999px) var(--ly, -9999px), rgb(232 130 63 / 0.05) 0%, rgb(12 9 8 / 0.3) 38%, rgb(12 9 8 / 0.64) 100%)',
+      }}
+    />
+  );
+}
 
 /**
  * A card during the intro, while it's only seen small and far off: its

@@ -22,6 +22,8 @@ import { CloseIcon, RefreshIcon, SearchIcon, ZoomInIcon, ZoomOutIcon } from '@/c
 import type { CardData, CardPosition, CardSizeMode, Rect, RenderCard, ThemeConfig } from '../BentoGrid.types';
 import type { BoardLayout } from '../layout/boardLayout';
 import { DesktopCardLayer } from './DesktopCardLayer';
+import { FluidWalls } from '../effects/FluidWalls';
+import { useCursorLamp } from '../effects/useCursorLamp';
 
 /** Cards keyboard focus can land on: not the search card or the empty docks. */
 function navigable(layouts: Map<string, CardPosition>): Map<string, CardPosition> {
@@ -358,6 +360,20 @@ export function DesktopCanvasView({
   // stutter mid-gesture. After ~100ms of inactivity, the element resumes
   // its native behavior (chip scroll, text caret).
   const panAtRef = useRef(0);
+
+  // The fluid walls, unless the visitor asked for less motion.
+  const [fluid, setFluid] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setFluid(!query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  // Unlit cards sit in the dark; the cursor is a lamp that warms the ones it passes.
+  const boardRef = useRef<HTMLDivElement>(null);
+  useCursorLamp(boardRef, !lit);
   const handleWrapperWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
       panAtRef.current = Date.now();
@@ -383,8 +399,11 @@ export function DesktopCanvasView({
       tabIndex={-1}
       style={navBindings.style}
     >
+      {/* The walls: ink in lacquer, showing through the gaps between compartments. */}
+      {fluid && <FluidWalls cameraRef={cameraRef} windowSize={windowSize} />}
+
       {/* Canvas layer — clips the transformed card grid */}
-      <div className="absolute inset-0 overflow-hidden">
+      <div ref={boardRef} className="absolute inset-0 overflow-hidden">
         <div
           className="absolute will-change-transform"
           style={{
@@ -399,6 +418,7 @@ export function DesktopCanvasView({
             focusedCardId={focusedCardId}
             dimmed={board.dimmed}
             spotlit={lit ? null : inSpotlight}
+            spotlightUsed={spotlight}
             live={landing}
             renderCard={renderCard}
             onCardClick={handleCardClick}

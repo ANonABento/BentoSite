@@ -47,7 +47,7 @@ export function IntroCard({ card, position, theme, profile, isFocused, onOpen }:
       ariaLabel={`${profile.name}, ${profile.title}`}
     >
       <div className={`flex h-full ${stacked ? 'flex-col' : 'flex-row'}`}>
-        <div className="flex min-w-0 flex-[1.1] flex-col justify-between gap-3 p-5">
+        <div className="flex min-w-0 flex-[1.1] flex-col gap-4 p-5">
           <div>
             <h1 className="text-[2.4rem] font-semibold leading-none tracking-[-0.035em] text-rice">{profile.name}</h1>
             <p className="mt-2 text-[0.95rem] font-medium text-orange">{profile.title}</p>
@@ -73,6 +73,14 @@ export function IntroCard({ card, position, theme, profile, isFocused, onOpen }:
               ))}
             </ul>
           </div>
+          {profile.jobs[0] && (
+            // What he's doing now, as a status line: system info, so it gets the CRT voice.
+            <p className="mt-auto truncate font-crt text-[1.05rem] leading-none text-ash">
+              <span className="text-purple">&gt;</span> now: <span className="text-rice">{profile.jobs[0].role.toLowerCase()}</span> @{' '}
+              {profile.jobs[0].company.toLowerCase()}
+              <span className="cursor ml-1" />
+            </p>
+          )}
         </div>
         <section
           aria-label="Experience"

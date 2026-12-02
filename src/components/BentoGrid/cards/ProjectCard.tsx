@@ -43,10 +43,40 @@ const AWARD_LABEL_MIN_WIDTH = 240;
 /** With no variant chosen, cards this many columns wide or more get the footer. */
 const FOOTER_MIN_COLS = 3;
 
+function categorySlug(category?: string): string {
+  return category ? category.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '';
+}
+
 function categoryColor(category?: string): string {
   if (!category) return 'var(--color-ash)';
-  return `var(--cat-${category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}, var(--color-ash))`;
+  return `var(--cat-${categorySlug(category)}, var(--color-ash))`;
 }
+
+/** How far (px) the image drifts inside its frame toward the far side from the cursor. */
+const PARALLAX_PX = 7;
+
+/**
+ * Parallax and sheen for the image compartment. The frame stays put (it's a
+ * tray wall); the picture drifts a few px away from the cursor under a glassy
+ * highlight that follows it. Writes CSS variables, no renders.
+ */
+const glass = {
+  onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'touch') return;
+    const el = event.currentTarget;
+    const r = el.getBoundingClientRect();
+    const x = (event.clientX - r.left) / r.width;
+    const y = (event.clientY - r.top) / r.height;
+    el.style.setProperty('--gx', `${x * 100}%`);
+    el.style.setProperty('--gy', `${y * 100}%`);
+    el.style.setProperty('--px', `${(0.5 - x) * 2 * PARALLAX_PX}px`);
+    el.style.setProperty('--py', `${(0.5 - y) * 2 * PARALLAX_PX}px`);
+  },
+  onPointerLeave(event: React.PointerEvent<HTMLDivElement>) {
+    event.currentTarget.style.setProperty('--px', '0px');
+    event.currentTarget.style.setProperty('--py', '0px');
+  },
+};
 
 export function ProjectCard({
   card,
@@ -83,6 +113,7 @@ export function ProjectCard({
       onClick={onClick}
       href={href}
       ariaLabel={`Open ${card.title}`}
+      hue={categorySlug(card.category)}
       onHoverStart={onHoverStart}
       onHoverEnd={onHoverEnd}
       // Lifted while lit so its glow lands on the walls, not under the neighbours; still under the search card (z-10).
@@ -102,7 +133,11 @@ export function ProjectCard({
         <TextBody card={card} hue={hue} big={big} highlighted={highlighted} />
       ) : (
         <>
-          <div className="relative min-h-0 flex-1 overflow-hidden bg-cell-raised">
+          <div
+            onPointerMove={glass.onPointerMove}
+            onPointerLeave={glass.onPointerLeave}
+            className="relative min-h-0 flex-1 overflow-hidden bg-cell-raised"
+          >
             {image ? (
               // The zoom wrapper scales about the focal point; the hover lift scales the image inside it.
               <div
@@ -113,10 +148,16 @@ export function ProjectCard({
                   src={image}
                   alt={card.title}
                   fill
-                  className={`object-cover transition-[opacity,transform] duration-500 group-hover:scale-[1.04] ${
+                  // At rest the pictures sit a little back in the dark, so bright screenshots don't glare
+                  // beside dim photos; the one under the cursor comes up to full colour.
+                  className={`object-cover brightness-[.84] saturate-[.85] transition-[opacity,scale,translate,filter] duration-500 ease-out group-hover:scale-[1.06] group-hover:brightness-100 group-hover:saturate-100 ${
                     imageLoaded ? 'opacity-100' : 'opacity-0'
                   }`}
-                  style={{ objectPosition: `${focus[0]}% ${focus[1]}%`, transformOrigin: `${focus[0]}% ${focus[1]}%` }}
+                  style={{
+                    objectPosition: `${focus[0]}% ${focus[1]}%`,
+                    transformOrigin: `${focus[0]}% ${focus[1]}%`,
+                    translate: 'var(--px, 0px) var(--py, 0px)',
+                  }}
                   onLoad={() => {
                     loadedImages.add(image);
                     setImageLoaded(true);
@@ -135,6 +176,13 @@ export function ProjectCard({
                   <span className="cursor ml-1" />
                 </span>
               </div>
+            )}
+            {image && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-0 opacity-0 mix-blend-soft-light transition-opacity duration-300 group-hover:opacity-100"
+                style={{ background: 'radial-gradient(circle at var(--gx, 50%) var(--gy, 0%), rgb(255 255 255 / 0.32), transparent 55%)' }}
+              />
             )}
             {card.award && (
               <span

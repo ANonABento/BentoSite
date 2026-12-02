@@ -22,6 +22,8 @@ interface BaseCardProps {
   hoverEnabled?: boolean;
   motionMode?: 'spring' | 'instant';
   ariaLabel?: string;
+  /** Category slug whose hue the fluid walls bleed when the card is entered ('' for the accent). */
+  hue?: string;
   href?: string;
   children: ReactNode;
   onClick?: () => void;
@@ -42,6 +44,7 @@ export function BaseCard({
   positionMode = 'absolute',
   hoverEnabled = true,
   ariaLabel,
+  hue = '',
   href,
   children,
   onClick,
@@ -54,6 +57,7 @@ export function BaseCard({
   const shell = (
     <div
       data-bento-cell
+      data-hue={hue}
       className={[
         'h-full w-full overflow-hidden transition-all duration-300 ease-out',
         shellClassName,
