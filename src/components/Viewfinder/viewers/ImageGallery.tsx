@@ -18,7 +18,8 @@ export function ImageGallery({ images, index, onIndex, alt }: ImageGalleryProps)
 
   return (
     <div className="flex h-full flex-col">
-      <div className="relative min-h-0 flex-1">
+      {/* Where the card's picture lands when it morphs in (Viewfinder/morph). */}
+      <div className="relative min-h-0 flex-1" data-morph-target>
         <Image
           key={current.src}
           src={current.src}
