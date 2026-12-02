@@ -57,6 +57,7 @@ export function BaseCard({
   const shell = (
     <div
       data-bento-cell
+      data-card-id={id}
       data-hue={hue}
       className={[
         'h-full w-full overflow-hidden transition-all duration-300 ease-out',

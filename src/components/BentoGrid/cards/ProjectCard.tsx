@@ -136,6 +136,7 @@ export function ProjectCard({
           <div
             onPointerMove={glass.onPointerMove}
             onPointerLeave={glass.onPointerLeave}
+            data-morph-clip
             className="relative min-h-0 flex-1 overflow-hidden bg-cell-raised"
           >
             {image ? (
