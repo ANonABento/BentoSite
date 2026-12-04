@@ -9,7 +9,6 @@
  *   soft shadow away from the light, the liquid brightens in a thin meniscus where it meets a card's edge, and
  *   picks up that card's category hue near it. The hovered card is lifted, so its shadow spreads.
  * - Ink from the sim (category hues splashed in on hover and click) is soft-clipped on top.
- * - `uBlue` crossfades to a blueprint: navy, a board-space grid, the current as contour lines, cards outlined.
  * - `uReveal` floods the liquid in from the middle of the screen during the boot.
  */
 
@@ -102,7 +101,6 @@ uniform float uTime;
 uniform vec3 uLight;          // pointer in CSS px (y down), and how present it is (0..1)
 uniform float uMotion;        // 0..1, how fast the board is moving
 uniform vec2 uVel;            // board velocity, CSS px/s
-uniform float uBlue;          // blueprint mix
 uniform float uReveal;        // boot flood, 0..1
 uniform float uDensity;       // backing px per CSS px
 
@@ -216,19 +214,6 @@ void main() {
   vec3 dye = max(texture(uDye, vUv).rgb, 0.0);
   float peak = max(dye.r, max(dye.g, dye.b));
   if (peak > 0.0001) col += dye / peak * (1.0 - exp(-peak * 2.5)) * 0.55;
-
-  // ---- blueprint
-  if (uBlue > 0.001) {
-    vec3 navy = vec3(0.04, 0.12, 0.25);
-    vec2 g = abs(fract(world / 40.0 + 0.5) - 0.5) * 40.0 * zoom;
-    vec2 G = abs(fract(world / 200.0 + 0.5) - 0.5) * 200.0 * zoom;
-    float grid = (1.0 - smoothstep(0.0, 1.0, min(g.x, g.y))) * 0.18 + (1.0 - smoothstep(0.0, 1.2, min(G.x, G.y))) * 0.35;
-    float contour = 1.0 - smoothstep(0.0, 0.06, abs(fract(h * 7.0) - 0.5) * 2.0 - 0.0);
-    contour *= 0.12 + 0.3 * veins;
-    float outline = 1.0 - smoothstep(0.0, 1.4, abs(dMin - 3.0));
-    vec3 bp = navy + vec3(0.55, 0.8, 1.0) * (grid + contour + outline * 0.9) + spec * near * lit * vec3(0.4, 0.7, 1.0);
-    col = mix(col, bp, uBlue);
-  }
 
   // ---- the boot: the liquid floods out from the middle
   float reach = length(uCss) * 0.62;

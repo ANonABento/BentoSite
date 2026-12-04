@@ -9,8 +9,7 @@
  * category hue glowing into the liquid around it. The card under the pointer lifts, so its shadow spreads.
  *
  * Hovering a card washes its hue into the seams around it; clicking one sends a ring of ink out from it; a fling
- * of the board sloshes the liquid. `.blueprint` on <html> (the Konami code) crossfades it to a blueprint, and
- * `boot` floods it in from the middle of the screen.
+ * of the board sloshes the liquid, and `boot` floods it in from the middle of the screen.
  *
  * Needs WebGL2 with float render targets; without them, or under reduced motion, the caller draws BoardField.
  */
@@ -162,7 +161,6 @@ function startLoop(
   const light = { x: 0, y: 0, z: 0 };
   const motion = { v: 0, vx: 0, vy: 0 };
   let hovered: Slab | null = null;
-  let blue = 0;
   const startedAt = performance.now();
   const boot = propsRef.current.boot;
   const cards = new Float32Array(MAX_CARDS * 2 * 4);
@@ -312,8 +310,6 @@ function startLoop(
     light.x += (pointer.x - light.x) * 0.2;
     light.y += (pointer.y - light.y) * 0.2;
     light.z += ((pointer.inside ? 1 : 0) - light.z) * 0.06;
-    const wantBlue = document.documentElement.classList.contains('blueprint') ? 1 : 0;
-    blue += (wantBlue - blue) * 0.06;
 
     // The cards near the screen, packed for the shader: rect, then hue and lift.
     const a = toWorld(-CONFIG.cullMargin, -CONFIG.cullMargin);
@@ -340,7 +336,6 @@ function startLoop(
       motion: motion.v,
       vel: [motion.vx, motion.vy],
       radius: propsRef.current.radius,
-      blue,
       reveal: easeOut(reveal),
     });
   };
@@ -388,7 +383,6 @@ interface DrawState {
   motion: number;
   vel: [number, number];
   radius: number;
-  blue: number;
   reveal: number;
 }
 
@@ -746,7 +740,6 @@ function createSim(canvas: HTMLCanvasElement): Sim | null {
       gl.uniform3f(u.uLight, s.light[0], s.light[1], s.light[2]);
       gl.uniform1f(u.uMotion, s.motion);
       gl.uniform2f(u.uVel, s.vel[0], s.vel[1]);
-      gl.uniform1f(u.uBlue, s.blue);
       gl.uniform1f(u.uReveal, s.reveal);
       gl.uniform1f(u.uDensity, canvas.width / Math.max(1, canvas.clientWidth));
       blit(null);

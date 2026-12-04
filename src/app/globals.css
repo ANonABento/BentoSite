@@ -395,7 +395,7 @@ html.prologue-pending body::after {
   50% { opacity: 1; }
 }
 
-/* ---------- Experiment: physical cards, the tray set down, blueprint mode ---------- */
+/* ---------- Experiment: physical cards, the tray set down ---------- */
 
 /* The card under the pointer tilts toward it (useCardTilt) with a glare that follows. */
 [data-bento-cell] {
@@ -444,31 +444,8 @@ html.prologue-pending body::after {
   }
 }
 
-/* Blueprint mode (the Konami code): cards print as cyanotypes, outlined like drafted parts. */
-.blueprint [data-bento-cell] {
-  filter: grayscale(1) contrast(1.2) brightness(1.05) sepia(1) hue-rotate(172deg) saturate(2.4);
-  outline: 1px dashed rgb(150 205 255 / 0.55);
-  outline-offset: 5px;
-}
-
-.blueprint [data-bento-cell]:hover {
-  filter: none;
-}
-
-.konami-toast {
-  animation: konami-toast 3.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
-@keyframes konami-toast {
-  from { opacity: 0; transform: translate(-50%, 16px) scale(0.96); }
-  12% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  80% { opacity: 1; transform: translate(-50%, 0); }
-  to { opacity: 0; transform: translate(-50%, 8px); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .board-swoop,
-  .konami-toast {
+  .board-swoop {
     animation: none;
   }
 }

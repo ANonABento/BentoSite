@@ -25,7 +25,6 @@ import { sizeOf, type BoardLayout } from '../layout/boardLayout';
 import { BoardField } from './BoardField';
 import { LiquidTray } from '../effects/LiquidTray';
 import { useCardTilt } from '../effects/useCardTilt';
-import { useKonami } from '../effects/useKonami';
 import { DesktopCardLayer } from './DesktopCardLayer';
 
 /** Cards keyboard focus can land on: not the search card or the empty docks. */
@@ -493,9 +492,8 @@ export function DesktopCanvasView({
   );
   const dropLiquid = useCallback(() => setLiquid(false), []);
 
-  // Cards tilt toward the pointer once the board has landed; ↑↑↓↓←→←→BA turns it into a blueprint.
+  // Cards tilt toward the pointer once the board has landed.
   useCardTilt(rootRef, !booting);
-  const konami = useKonami();
   // The full boot (not the quick zoom-in) sets the tray down: it swings in from a tilt while the liquid floods.
   const [swoop] = useState(intro === true);
 
@@ -576,13 +574,6 @@ export function DesktopCanvasView({
           />
         </div>
       </div>
-
-      {konami.toggles > 0 && (
-        <div key={konami.toggles} role="status" className="konami-toast pointer-events-none absolute bottom-6 left-1/2 z-30 -translate-x-1/2 rounded-full border border-[#8cc8ff]/50 bg-[#0a1f3d]/90 px-4 py-2 font-crt text-lg leading-none text-[#bfe2ff] shadow-[0_0_30px_rgb(80_160_255/0.35)] backdrop-blur">
-          {konami.on ? '◆ achievement unlocked: blueprint mode' : '◇ blueprint mode off'}
-          <span className="ml-3 text-[#bfe2ff]/60">↑↑↓↓←→←→ba</span>
-        </div>
-      )}
 
       {/* Search overlay — `pointer-events-none` shell lets the canvas underneath
           receive any non-card clicks; the panel itself is `pointer-events-auto`
