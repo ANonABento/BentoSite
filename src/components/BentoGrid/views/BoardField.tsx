@@ -100,6 +100,12 @@ void main() {
 }
 `;
 
+/**
+ * Backing-store pixels per CSS pixel. The field is soft noise, so half of a retina screen's density looks the
+ * same and shades a quarter of the pixels.
+ */
+const MAX_DENSITY = 1;
+
 function compile(gl: WebGLRenderingContext, type: number, source: string) {
   const shader = gl.createShader(type);
   if (!shader) return null;
@@ -165,7 +171,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
     const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, MAX_DENSITY);
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       const bw = Math.max(1, Math.round(w * dpr));
@@ -221,7 +227,8 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
         }, 400);
         return;
       }
-      if (now - lastDraw > 30) {
+      // Under the viewfinder the field is hidden behind a blurred backdrop, which would re-blur every frame it moves.
+      if (now - lastDraw > 30 && !document.querySelector('[aria-modal="true"]')) {
         draw(now);
         lastDraw = now;
       }

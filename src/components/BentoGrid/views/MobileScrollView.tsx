@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import { SearchMenuCard, useSearchCardState } from '../cards';
 import { countContentCards, filterCards, useWindowSize } from '../core';
 import { MOBILE, isPinnedCard } from '../BentoGrid.constants';
@@ -133,7 +133,7 @@ export function MobileScrollView({
             }
 
             return (
-              <motion.div
+              <m.div
                 key={card.id}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -146,7 +146,7 @@ export function MobileScrollView({
                   theme={theme}
                   onClick={() => select(card)}
                 />
-              </motion.div>
+              </m.div>
             );
           })}
 
