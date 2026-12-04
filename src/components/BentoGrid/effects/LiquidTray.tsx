@@ -19,11 +19,11 @@ import { useEffect, useRef, type RefObject } from 'react';
 import type { Camera, CardData, CardPosition } from '../BentoGrid.types';
 import { SEARCH_CARD_ID } from '../BentoGrid.constants';
 import * as S from './fluidShaders';
-import { LIQUID, MAX_CARDS } from './liquidShaders';
+import { CARD_FIELD, LIQUID, MAX_CARDS } from './liquidShaders';
 
 const CONFIG = {
   simResolution: 128,
-  dyeResolution: 512,
+  dyeResolution: 384,
   densityDissipation: 0.9,
   velocityDissipation: 0.45,
   pressure: 0.8,
@@ -41,8 +41,14 @@ const CONFIG = {
   currentThreshold: 5,
   /** Backing px per CSS px. The liquid is soft, so 1 is plenty on retina. */
   density: 1,
+  /** The card field (distances, shadows, hue) is drawn at this fraction of the canvas: it's soft. */
+  fieldScale: 0.25,
   /** How far off screen (CSS px) a card still counts: its shadow and glow reach into view. */
   cullMargin: 160,
+  /** At rest the current only drifts: draw every this many ms (BoardField's cadence). Moving: every frame. */
+  restFrameMs: 30,
+  /** How long after the last input it counts as moving. */
+  activeMs: 600,
   /** The boot flood, ms. */
   revealMs: 1500,
 } as const;
@@ -215,6 +221,7 @@ function startLoop(
 
   let lastCam: Camera | null = null;
   let last = performance.now();
+  let lastInput = performance.now();
   let frame = 0;
 
   const tick = (now: number) => {
@@ -225,9 +232,12 @@ function startLoop(
       last = now;
       return;
     }
+    const cam = cameraRef.current;
+    if (pointer.moved || hovered || (lastCam && (cam.x !== lastCam.x || cam.y !== lastCam.y || cam.zoom !== lastCam.zoom))) lastInput = now;
+    const booting = boot && now - startedAt < CONFIG.revealMs;
+    if (!booting && now - lastInput > CONFIG.activeMs && now - last < CONFIG.restFrameMs) return;
     const dt = Math.min((now - last) / 1000, 1 / 30);
     last = now;
-    const cam = cameraRef.current;
     const { width, height } = size();
     if (width < 1) return;
 
@@ -429,7 +439,7 @@ function createSim(canvas: HTMLCanvasElement): Sim | null {
     return prog;
   };
 
-  let P: Record<'splat' | 'advection' | 'divergence' | 'curl' | 'vorticity' | 'pressure' | 'gradient' | 'clear' | 'liquid', Program>;
+  let P: Record<'splat' | 'advection' | 'divergence' | 'curl' | 'vorticity' | 'pressure' | 'gradient' | 'clear' | 'field' | 'liquid', Program>;
   try {
     vertex = compile(gl.VERTEX_SHADER, S.BASE_VERTEX);
     P = {
@@ -441,6 +451,7 @@ function createSim(canvas: HTMLCanvasElement): Sim | null {
       pressure: program(S.PRESSURE),
       gradient: program(S.GRADIENT_SUBTRACT),
       clear: program(S.CLEAR),
+      field: program(CARD_FIELD),
       liquid: program(LIQUID),
     };
   } catch (error) {
@@ -540,9 +551,40 @@ function createSim(canvas: HTMLCanvasElement): Sim | null {
     return gl.drawingBufferWidth > gl.drawingBufferHeight ? { w: max, h: min } : { w: min, h: max };
   };
 
+  // The card field: one framebuffer, two colour targets, written in one pass.
+  let field: { fbo: WebGLFramebuffer; textures: [WebGLTexture, WebGLTexture]; width: number; height: number } | null = null;
+  const freeField = () => {
+    if (!field) return;
+    gl.deleteFramebuffer(field.fbo);
+    for (const t of field.textures) gl.deleteTexture(t);
+    field = null;
+  };
+  const initField = () => {
+    freeField();
+    const width = Math.max(1, Math.round(gl.drawingBufferWidth * CONFIG.fieldScale));
+    const height = Math.max(1, Math.round(gl.drawingBufferHeight * CONFIG.fieldScale));
+    const fbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    const textures = [0, 1].map((i) => {
+      const t = gl.createTexture()!;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0);
+      return t;
+    }) as [WebGLTexture, WebGLTexture];
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    field = { fbo, textures, width, height };
+  };
+
   let dye: DoubleFBO, velocity: DoubleFBO, divergence: FBO, curl: FBO, pressure: DoubleFBO;
   const initFields = () => {
     freeAll();
+    initField();
     const s = resolution(CONFIG.simResolution);
     const d = resolution(CONFIG.dyeResolution);
     dye = createDouble(d.w, d.h);
@@ -655,14 +697,33 @@ function createSim(canvas: HTMLCanvasElement): Sim | null {
     },
 
     draw(s) {
+      if (!field) return;
+      // 1. The card field, at a quarter of the resolution.
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, cardTex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAX_CARDS, 2, gl.RGBA, gl.FLOAT, s.cards);
-      const u = bind(P.liquid);
-      gl.uniform1i(u.uVelocity, velocity.read.attach(0));
-      gl.uniform1i(u.uDye, dye.read.attach(1));
+      let u = bind(P.field);
       gl.uniform1i(u.uCards, 2);
       gl.uniform1i(u.uCount, s.count);
+      gl.uniform2f(u.uCss, s.css[0], s.css[1]);
+      gl.uniform2f(u.uCam, s.cam[0], s.cam[1]);
+      gl.uniform1f(u.uZoom, s.zoom);
+      gl.uniform3f(u.uLight, s.light[0], s.light[1], s.light[2]);
+      gl.uniform1f(u.uRadius, s.radius);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, field.fbo);
+      gl.viewport(0, 0, field.width, field.height);
+      gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+
+      // 2. The liquid, at full resolution, reading the field.
+      u = bind(P.liquid);
+      gl.uniform1i(u.uVelocity, velocity.read.attach(0));
+      gl.uniform1i(u.uDye, dye.read.attach(1));
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, field.textures[0]);
+      gl.uniform1i(u.uField0, 3);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, field.textures[1]);
+      gl.uniform1i(u.uField1, 4);
       gl.uniform2f(u.uCss, s.css[0], s.css[1]);
       gl.uniform2f(u.uCam, s.cam[0], s.cam[1]);
       gl.uniform1f(u.uZoom, s.zoom);
@@ -670,7 +731,6 @@ function createSim(canvas: HTMLCanvasElement): Sim | null {
       gl.uniform3f(u.uLight, s.light[0], s.light[1], s.light[2]);
       gl.uniform1f(u.uMotion, s.motion);
       gl.uniform2f(u.uVel, s.vel[0], s.vel[1]);
-      gl.uniform1f(u.uRadius, s.radius);
       gl.uniform1f(u.uBlue, s.blue);
       gl.uniform1f(u.uReveal, s.reveal);
       gl.uniform1f(u.uDensity, canvas.width / Math.max(1, canvas.clientWidth));
@@ -679,6 +739,7 @@ function createSim(canvas: HTMLCanvasElement): Sim | null {
 
     dispose() {
       freeAll();
+      freeField();
       for (const p of programs) gl.deleteProgram(p.program);
       for (const sh of shaders) gl.deleteShader(sh);
       gl.deleteTexture(cardTex);

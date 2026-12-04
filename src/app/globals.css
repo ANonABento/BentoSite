@@ -394,3 +394,81 @@ html.prologue-pending body::after {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
 }
+
+/* ---------- Experiment: physical cards, the tray set down, blueprint mode ---------- */
+
+/* The card under the pointer tilts toward it (useCardTilt) with a glare that follows. */
+[data-bento-cell] {
+  position: relative;
+}
+
+[data-bento-cell][data-tilt] {
+  transform: perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateZ(0) scale(1.012);
+  transition: transform 0.14s ease-out, box-shadow 0.3s, border-color 0.3s, filter 0.3s;
+}
+
+[data-bento-cell]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(circle at var(--glare-x, 50%) var(--glare-y, 50%), rgb(255 255 255 / 0.22), transparent 48%);
+  mix-blend-mode: soft-light;
+  opacity: 0;
+  transition: opacity 0.35s;
+}
+
+[data-bento-cell][data-tilt]::after {
+  opacity: 1;
+}
+
+/* The boot sets the tray down: it swings flat out of a steep tilt as the cards drop in and the liquid floods. */
+.board-swoop {
+  transform-origin: 50% 55%;
+  animation: board-swoop 2.1s cubic-bezier(0.16, 0.84, 0.24, 1) both;
+}
+
+@keyframes board-swoop {
+  from {
+    transform: perspective(1100px) rotateX(40deg) rotateZ(-7deg) scale(1.55) translateY(-6%);
+    filter: brightness(0.35);
+  }
+  55% {
+    filter: brightness(1);
+  }
+  to {
+    transform: none;
+    filter: none;
+  }
+}
+
+/* Blueprint mode (the Konami code): cards print as cyanotypes, outlined like drafted parts. */
+.blueprint [data-bento-cell] {
+  filter: grayscale(1) contrast(1.2) brightness(1.05) sepia(1) hue-rotate(172deg) saturate(2.4);
+  outline: 1px dashed rgb(150 205 255 / 0.55);
+  outline-offset: 5px;
+}
+
+.blueprint [data-bento-cell]:hover {
+  filter: none;
+}
+
+.konami-toast {
+  animation: konami-toast 3.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes konami-toast {
+  from { opacity: 0; transform: translate(-50%, 16px) scale(0.96); }
+  12% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  80% { opacity: 1; transform: translate(-50%, 0); }
+  to { opacity: 0; transform: translate(-50%, 8px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-swoop,
+  .konami-toast {
+    animation: none;
+  }
+}
