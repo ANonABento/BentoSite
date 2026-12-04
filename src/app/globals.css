@@ -81,6 +81,10 @@
 /* Violet current in the tray walls. Fades in over the wall colour.
    Negative z-index keeps it behind the cards; the parent is isolated so it
    stays above the page background. */
+.liquid-tray {
+  z-index: -1;
+}
+
 .board-field {
   z-index: -1;
   opacity: 0;

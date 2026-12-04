@@ -23,6 +23,7 @@ import { ChevronDownIcon, CloseIcon, RefreshIcon, SearchIcon, ZoomInIcon, ZoomOu
 import type { CardData, CardPosition, CardSizeMode, Rect, RenderCard, SearchCardEdge, ThemeConfig } from '../BentoGrid.types';
 import { sizeOf, type BoardLayout } from '../layout/boardLayout';
 import { BoardField } from './BoardField';
+import { LiquidTray } from '../effects/LiquidTray';
 import { DesktopCardLayer } from './DesktopCardLayer';
 
 /** Cards keyboard focus can land on: not the search card or the empty docks. */
@@ -483,6 +484,10 @@ export function DesktopCanvasView({
     };
   }, []);
 
+  // The walls: the lit liquid where WebGL2 and motion allow, else the plain current.
+  const [liquid, setLiquid] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const dropLiquid = useCallback(() => setLiquid(false), []);
+
   // CRT in motion: scanlines and colour fringes while the camera moves.
   useSignal(rootRef, navigation.camera, !booting);
 
@@ -528,7 +533,18 @@ export function DesktopCanvasView({
     >
       {/* Canvas layer — clips the transformed card grid. The field sits in the walls. */}
       <div className="absolute inset-0 isolate overflow-hidden">
-        <BoardField cameraRef={cameraRef} />
+        {liquid ? (
+          <LiquidTray
+            cameraRef={cameraRef}
+            layouts={displayLayouts}
+            cardDataMap={board.cardDataMap}
+            radius={theme.card.borderRadius}
+            boot={Boolean(intro)}
+            onUnsupported={dropLiquid}
+          />
+        ) : (
+          <BoardField cameraRef={cameraRef} />
+        )}
         <div
           className="board-layer absolute will-change-transform"
           style={{
