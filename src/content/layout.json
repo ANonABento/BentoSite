@@ -1,51 +1,24 @@
 {
-  "cols": 17,
+  "cols": 22,
   "rows": 9,
   "cards": [
     {
-      "id": "pcb-design",
-      "col": 3,
+      "id": "one-handed-keyboard",
+      "col": 0,
       "row": 0,
       "w": 2,
-      "h": 2
+      "h": 3
     },
     {
-      "id": "unity-game-dev",
-      "col": 5,
+      "id": "wreckless",
+      "col": 2,
       "row": 0,
-      "w": 2,
-      "h": 2,
-      "look": {
-        "image": "/projects/unity-game-dev/entitled-goose-game.png"
-      }
-    },
-    {
-      "id": "vr-haptic-gloves",
-      "col": 7,
-      "row": 0,
-      "w": 3,
-      "h": 2
-    },
-    {
-      "id": "tfotb",
-      "col": 10,
-      "row": 0,
-      "w": 3,
-      "h": 2,
-      "look": {
-        "image": "/projects/tfotb/graph.webp"
-      }
-    },
-    {
-      "id": "the-closet",
-      "col": 13,
-      "row": 0,
-      "w": 2,
-      "h": 2
+      "w": 4,
+      "h": 1
     },
     {
       "id": "ar-gesture-robot",
-      "col": 15,
+      "col": 6,
       "row": 0,
       "w": 2,
       "h": 3,
@@ -54,89 +27,142 @@
       }
     },
     {
-      "id": "litter-caching",
-      "col": 1,
-      "row": 1,
+      "id": "venturesauce",
+      "col": 8,
+      "row": 0,
       "w": 2,
-      "h": 2,
+      "h": 3,
+      "look": {
+        "image": "/projects/venturesauce/inbox.webp",
+        "focus": [
+          45,
+          0
+        ]
+      }
+    },
+    {
+      "id": "bob",
+      "col": 10,
+      "row": 0,
+      "w": 2,
+      "h": 1
+    },
+    {
+      "id": "litter-caching",
+      "col": 12,
+      "row": 0,
+      "w": 2,
+      "h": 3,
       "look": {
         "image": "/projects/litter-caching/grabber.webp"
       }
     },
     {
-      "id": "one-handed-keyboard",
-      "col": 3,
-      "row": 2,
+      "id": "slothing",
+      "col": 14,
+      "row": 0,
+      "w": 2,
+      "h": 3,
+      "look": {
+        "focus": [
+          25,
+          50
+        ],
+        "variant": "image"
+      }
+    },
+    {
+      "id": "choomfie",
+      "col": 16,
+      "row": 0,
       "w": 2,
       "h": 3
     },
     {
       "id": "baseline",
-      "col": 5,
-      "row": 2,
+      "col": 2,
+      "row": 1,
       "w": 4,
       "h": 2
     },
     {
-      "id": "ftc-robotics",
-      "col": 9,
-      "row": 2,
+      "id": "expressive-ai-robot-head",
+      "col": 10,
+      "row": 1,
       "w": 2,
       "h": 2
-    },
-    {
-      "id": "snapfire",
-      "col": 11,
-      "row": 2,
-      "w": 2,
-      "h": 2
-    },
-    {
-      "id": "flowto",
-      "col": 0,
-      "row": 3,
-      "w": 3,
-      "h": 2
-    },
-    {
-      "id": "choomfie",
-      "col": 13,
-      "row": 3,
-      "w": 2,
-      "h": 3
     },
     {
       "id": "decompos-it",
-      "col": 15,
+      "col": 0,
       "row": 3,
-      "w": 2,
-      "h": 3
+      "w": 1,
+      "h": 2
+    },
+    {
+      "id": "unity-game-dev",
+      "col": 1,
+      "row": 3,
+      "w": 3,
+      "h": 2,
+      "look": {
+        "image": "/projects/unity-game-dev/entitled-goose-game.png"
+      }
+    },
+    {
+      "id": "vr-haptic-gloves",
+      "col": 4,
+      "row": 3,
+      "w": 3,
+      "h": 2,
+      "look": {
+        "variant": "image"
+      }
     },
     {
       "id": "intro",
-      "col": 5,
-      "row": 4,
+      "col": 7,
+      "row": 3,
       "w": 3,
       "h": 2
     },
     {
       "id": "search",
-      "col": 8,
-      "row": 4,
+      "col": 10,
+      "row": 3,
       "w": 2,
       "h": 1
     },
     {
-      "id": "expressive-ai-robot-head",
-      "col": 10,
-      "row": 4,
+      "id": "pomme",
+      "col": 12,
+      "row": 3,
+      "w": 3,
+      "h": 2,
+      "look": {
+        "image": "/projects/pomme/robot-side.webp",
+        "zoom": 1.75,
+        "focus": [
+          48,
+          46
+        ],
+        "variant": "image"
+      }
+    },
+    {
+      "id": "taser-derby",
+      "col": 15,
+      "row": 3,
       "w": 2,
-      "h": 2
+      "h": 2,
+      "look": {
+        "image": "/projects/taser-derby/taser-photo.png"
+      }
     },
     {
       "id": "trash-can-robot",
-      "col": 12,
-      "row": 4,
+      "col": 17,
+      "row": 3,
       "w": 1,
       "h": 2,
       "look": {
@@ -147,101 +173,169 @@
       }
     },
     {
-      "id": "component-cop",
+      "id": "contact",
+      "col": 10,
+      "row": 4,
+      "w": 2,
+      "h": 1
+    },
+    {
+      "id": "wolley",
       "col": 0,
+      "row": 5,
+      "w": 2,
+      "h": 1,
+      "look": {
+        "variant": "text"
+      }
+    },
+    {
+      "id": "clanker-spanker",
+      "col": 2,
+      "row": 5,
+      "w": 2,
+      "h": 2,
+      "look": {
+        "zoom": 1.5,
+        "focus": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "bentosite",
+      "col": 4,
       "row": 5,
       "w": 2,
       "h": 2
     },
     {
       "id": "robotic-arm-puppeteer",
-      "col": 2,
+      "col": 6,
       "row": 5,
       "w": 3,
       "h": 2,
       "look": {
-        "image": "/projects/robotic-arm-puppeteer/render.webp"
-      }
-    },
-    {
-      "id": "contact",
-      "col": 8,
-      "row": 5,
-      "w": 2,
-      "h": 1
-    },
-    {
-      "id": "pomme",
-      "col": 5,
-      "row": 6,
-      "w": 2,
-      "h": 2,
-      "look": {
-        "image": "/projects/pomme/robot-side.webp",
-        "zoom": 1.75,
+        "image": "/projects/robotic-arm-puppeteer/render.webp",
+        "variant": "image",
         "focus": [
-          48,
-          46
+          29,
+          36
         ]
       }
     },
     {
-      "id": "taser-derby",
-      "col": 7,
-      "row": 6,
-      "w": 2,
+      "id": "flowto",
+      "col": 9,
+      "row": 5,
+      "w": 3,
       "h": 2,
       "look": {
-        "image": "/projects/taser-derby/taser-photo.png"
+        "variant": "image"
       }
     },
     {
-      "id": "slothing",
-      "col": 9,
-      "row": 6,
-      "w": 3,
+      "id": "shoulder-cupid",
+      "col": 12,
+      "row": 5,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "id": "ftc-robotics",
+      "col": 14,
+      "row": 5,
+      "w": 2,
       "h": 2
     },
     {
       "id": "dead-internet-reality",
-      "col": 12,
-      "row": 6,
+      "col": 16,
+      "row": 5,
       "w": 2,
-      "h": 2
+      "h": 2,
+      "look": {
+        "variant": "text"
+      }
     },
     {
-      "id": "shoulder-cupid",
-      "col": 14,
+      "id": "the-closet",
+      "col": 0,
       "row": 6,
       "w": 2,
-      "h": 1
+      "h": 1,
+      "look": {
+        "focus": [
+          50,
+          62
+        ]
+      }
     },
     {
-      "id": "bentosite",
-      "col": 1,
+      "id": "nps",
+      "col": 0,
       "row": 7,
       "w": 2,
       "h": 2
     },
     {
-      "id": "venturesauce",
-      "col": 3,
+      "id": "waldo",
+      "col": 2,
+      "row": 7,
+      "w": 3,
+      "h": 2
+    },
+    {
+      "id": "component-cop",
+      "col": 5,
+      "row": 7,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "id": "pcb-design",
+      "col": 7,
+      "row": 7,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "id": "how-to-robot",
+      "col": 9,
+      "row": 7,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "id": "bento-ya",
+      "col": 11,
       "row": 7,
       "w": 2,
       "h": 2,
       "look": {
-        "image": "/projects/venturesauce/inbox.webp",
+        "zoom": 1.35,
         "focus": [
-          45,
+          0,
           0
         ]
       }
     },
     {
-      "id": "bento-ya",
-      "col": 14,
+      "id": "tfotb",
+      "col": 13,
       "row": 7,
       "w": 3,
+      "h": 2,
+      "look": {
+        "image": "/projects/tfotb/graph.webp"
+      }
+    },
+    {
+      "id": "snapfire",
+      "col": 16,
+      "row": 7,
+      "w": 2,
       "h": 2
     }
   ]

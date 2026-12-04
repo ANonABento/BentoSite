@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AnimatePresence } from 'framer-motion';
-import { Viewfinder } from '@/components/Viewfinder/Viewfinder';
+import { AnimatePresence, LazyMotion, domAnimation } from 'framer-motion';
+import { Viewfinder, prefetchViewfinder } from '@/components/Viewfinder/Viewfinder';
 import { TrayFill, shouldBoot } from './TrayFill';
 import type { ViewfinderProject } from '@/components/Viewfinder/types';
 import { InfoCard, IntroCard, ProjectCard, type InfoContent, type IntroProfile } from '@/components/BentoGrid/cards';
@@ -20,7 +20,13 @@ import {
 } from '@/components/BentoGrid';
 
 export const INTRO: IntroCardData = { id: 'intro', type: 'intro', title: 'Kevin Jiang' };
-export const CONTACT: InfoCardData = { id: 'contact', type: 'info', variant: 'contact', title: 'Contact', pinned: true };
+export const CONTACT: InfoCardData = {
+  id: 'contact',
+  type: 'info',
+  variant: 'contact',
+  title: 'Contact',
+  pinned: true,
+};
 
 export interface ProjectsGridProps {
   layout: BoardLayout;
@@ -41,7 +47,16 @@ export function makeRenderCard(profile: IntroProfile, info: InfoContent, onOpen?
     entranceIndex = 0,
   ): ReactNode {
     if (card.type === 'intro') {
-      return <IntroCard card={card} position={position} theme={theme} profile={profile} isFocused={isFocused} onOpen={onOpen} />;
+      return (
+        <IntroCard
+          card={card}
+          position={position}
+          theme={theme}
+          profile={profile}
+          isFocused={isFocused}
+          onOpen={onOpen}
+        />
+      );
     }
     if (card.type === 'info') {
       return (
@@ -84,6 +99,19 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
   const cards = useMemo<CardData[]>(() => [INTRO, CONTACT, ...projects], [projects]);
   // Decided once, before the board mounts, so the camera can open zoomed out for it.
   const [boot] = useState(shouldBoot);
+  // Every other load still zooms in (quickly) so the repeating board shows; not for deep links or reduced motion.
+  const [zoomIn] = useState(
+    () =>
+      !new URLSearchParams(window.location.search).has('project') &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+
+  // The viewfinder's markdown chunk, fetched once the board is up so the first open doesn't wait on it.
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 1500));
+    const id = idle(prefetchViewfinder);
+    return () => (window.cancelIdleCallback ?? window.clearTimeout)(id);
+  }, []);
 
   // Clicking a project opens it in the viewfinder over the board. The URL
   // follows (`/?project=<id>`), so the link can be shared and Back closes it.
@@ -136,8 +164,9 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
     setOpen(null);
   }, []);
 
+  // `m` components everywhere on the board, with only the DOM animation features loaded (no layout or drag).
   return (
-    <>
+    <LazyMotion features={domAnimation} strict>
       <BentoGrid
         theme="premium"
         cards={cards}
@@ -146,13 +175,12 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
         onCardSelect={handleCardSelect}
         breadcrumb="bentOS / Kevin Jiang"
         renderCard={renderCard}
-        spotlight
-        intro={boot}
+        intro={boot ? true : zoomIn ? 'quick' : false}
       />
       <TrayFill active={boot} />
       <AnimatePresence>
         {open && <Viewfinder key={open.id} project={details[open.id]} origin={open.origin} onClose={close} />}
       </AnimatePresence>
-    </>
+    </LazyMotion>
   );
 }

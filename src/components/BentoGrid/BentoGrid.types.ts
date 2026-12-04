@@ -78,6 +78,8 @@ export interface ProjectCardData extends BaseCardData {
   date?: string;
   /** How the card frames its image, from the layout. */
   look?: CardLook;
+  /** A few seconds of real footage, muted and looped while the card is hovered. */
+  preview?: string;
 }
 
 export interface PhotoCardData extends BaseCardData {
@@ -227,8 +229,8 @@ export type CameraUpdate = Partial<Camera> | ((camera: Camera) => Camera);
 
 export interface UseCameraReturn extends UseGridNavigationReturn {
   cameraRef: React.RefObject<Camera>;
-  /** End the zoomed-out intro, gliding in over `ms`. */
-  settle: (ms: number) => boolean;
+  /** End the zoomed-out intro, gliding in over `ms` (eased out when it carries on a moving zoom). */
+  settle: (ms: number, easeOut?: boolean) => boolean;
   stopMomentum: () => void;
   isDragging: boolean;
 }

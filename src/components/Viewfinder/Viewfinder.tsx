@@ -10,13 +10,13 @@
  * images, and the board's own keys (WASD, R, /, arrows) are held back.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Markdown from 'react-markdown';
-import { motion } from 'framer-motion';
+import { m, useReducedMotion } from 'framer-motion';
 import { ImageGallery } from './viewers/ImageGallery';
 import { EmbedViewer, Fallback, PdfViewer, VideoViewer } from './viewers/FrameViewers';
 import { tabsFor, type ViewfinderProject, type ViewfinderTab } from './types';
+import { containIn, findMorphSource, measureSource, relative, toMotion, type Box, type MorphSource } from './morph';
 
 const ModelViewer = dynamic(() => import('./viewers/ModelViewer'), {
   ssr: false,
@@ -38,8 +38,43 @@ interface ViewfinderProps {
   onClose: () => void;
 }
 
+/**
+ * The description's markdown renderer (react-markdown and its parser, ~40 KB gz) is its own chunk, kept off the
+ * board's first load. The board prefetches it while idle (`prefetchViewfinder`); until it lands the text shows plain.
+ */
+const loadMarkdown = () => import('react-markdown');
+const Markdown = dynamic(loadMarkdown, {
+  loading: () => null,
+});
+export const prefetchViewfinder = () => void loadMarkdown();
+
 const LINK_LABELS = { github: 'Source', docs: 'Write-up', liveDemo: 'Live', site: 'Website' } as const;
-const EASE = [0.2, 0.8, 0.2, 1] as const;
+/** One curve and length for the panel and the picture flying into it, so they move as one object. */
+const EASE = [0.22, 1, 0.36, 1] as const;
+const DURATION = 0.42;
+/** The ghost frame's corners as it lands; it fades over the gallery's own image, so they barely show. */
+const LANDED_RADIUS = 8;
+
+/** The picture filling `frame` (object-fit: cover), for media that isn't a gallery image. */
+function coverIn(frame: Box, aspect: number): Box {
+  const width = Math.max(frame.width, frame.height * aspect);
+  const height = width / aspect;
+  return { x: (frame.width - width) / 2, y: (frame.height - height) / 2, width, height };
+}
+
+/** Where the ghost lands: its frame on screen, and the picture inside that frame. */
+interface Landing {
+  frame: Box;
+  image: Box;
+}
+
+type MorphPhase = 'flying' | 'landed' | 'returning';
+
+/** The public path behind an <img>'s src, through next/image's optimiser URL if it's one. */
+function sourcePath(src: string): string {
+  const url = new URL(src, window.location.href);
+  return url.pathname === '/_next/image' ? (url.searchParams.get('url') ?? url.pathname) : url.pathname;
+}
 
 function categoryColor(category: string) {
   return `var(--cat-${category.toLowerCase().replace(/[^a-z0-9]+/g, '-')}, var(--color-ash))`;
@@ -57,13 +92,64 @@ function panelRect(hasMedia: boolean): ScreenRect {
 
 export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
   const tabs = useMemo(() => tabsFor(project.items), [project.items]);
-  const [tabKey, setTabKey] = useState(tabs[0]?.key);
-  const [imageIndex, setImageIndex] = useState(0);
-  const tab = tabs.find((t) => t.key === tabKey) ?? tabs[0];
   const hasMedia = tabs.length > 0;
+
+  // The card's picture morphs into the gallery (see ./morph). Without a card
+  // to fly from (deep link, intro job row, no image) or under reduced
+  // motion, the panel just grows as before.
+  const reduceMotion = useReducedMotion();
+  const [source] = useState<MorphSource | null>(() => (reduceMotion || !hasMedia ? null : findMorphSource(project.id, origin)));
+  // The gallery opens on the picture that was clicked, when it's one of them, so it lands on itself.
+  const [opening] = useState(() => {
+    const gallery = tabs.find((t) => t.kind === 'image');
+    const path = source ? sourcePath(source.src) : null;
+    const index = gallery && path ? gallery.items.findIndex((item) => item.src === path) : -1;
+    return index >= 0 && gallery ? { tabKey: gallery.key, imageIndex: index } : { tabKey: tabs[0]?.key, imageIndex: 0 };
+  });
+  const [tabKey, setTabKey] = useState(opening.tabKey);
+  const [imageIndex, setImageIndex] = useState(opening.imageIndex);
+  const tab = tabs.find((t) => t.key === tabKey) ?? tabs[0];
   const [target] = useState(() => panelRect(hasMedia));
   const from = origin ?? { x: target.x + target.width * 0.1, y: target.y + target.height * 0.1, width: target.width * 0.8, height: target.height * 0.8 };
   const closeRef = useRef<HTMLButtonElement>(null);
+
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [landing, setLanding] = useState<Landing | null>(null);
+  const [phase, setPhase] = useState<MorphPhase>('flying');
+  const [returnTo, setReturnTo] = useState<MorphSource | null>(null);
+  const [returnFades, setReturnFades] = useState(false);
+
+  // Where it lands: the gallery's image box, measured in the panel, which is laid out at its final size from the start.
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!source || !grid) return;
+    const box = grid.querySelector<HTMLElement>('[data-morph-target]');
+    const el = box ?? grid.querySelector<HTMLElement>('[data-morph-fallback]');
+    if (!el) return;
+    const g = grid.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const frame = { x: target.x + r.left - g.left, y: target.y + r.top - g.top, width: r.width, height: r.height };
+    setLanding({ frame, image: box ? containIn(frame, source.aspect) : coverIn(frame, source.aspect) });
+  }, [source, target]);
+
+  // The card's own picture is "in" the viewfinder meanwhile, so its slot shows empty.
+  useEffect(() => {
+    if (!source) return;
+    const { img } = source;
+    img.style.setProperty('visibility', 'hidden');
+    return () => {
+      img.style.removeProperty('visibility');
+    };
+  }, [source]);
+
+  // Landed: once the gallery's image is ready under the ghost, the ghost fades.
+  const land = useCallback(() => {
+    const done = () => setPhase((p) => (p === 'flying' ? 'landed' : p));
+    const img = gridRef.current?.querySelector<HTMLImageElement>('[data-morph-target] img');
+    if (!img || img.complete) return done();
+    img.addEventListener('load', done, { once: true });
+    window.setTimeout(done, 700);
+  }, []);
 
   // Take the keyboard from the board while open.
   const gallery = tab?.kind === 'image' ? tab.items.length : 0;
@@ -72,8 +158,16 @@ export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
   const closing = useRef(false);
   const close = useCallback(() => {
     closing.current = true;
+    // Fly back to where the card draws its picture now (no longer hovered, it may have settled).
+    const back = source?.img.isConnected ? measureSource(source.img) : null;
+    if (back && landing) {
+      setReturnTo(back);
+      // Showing another image or tab than the one it flew in as: the card's picture fades in on the way back.
+      setReturnFades(imageIndex !== opening.imageIndex || tab?.key !== opening.tabKey);
+      setPhase('returning');
+    }
     onClose();
-  }, [onClose]);
+  }, [onClose, source, landing, imageIndex, tab, opening]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (closing.current || event.key === 'Tab' || event.metaKey || event.ctrlKey) return;
@@ -93,31 +187,29 @@ export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
 
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={project.name}>
-      <motion.div
+      <m.div
         className="absolute inset-0 bg-lacquer/75 backdrop-blur-[2px]"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.25 }}
+        transition={{ duration: 0.16 }}
         onClick={close}
       />
-      <motion.div
-        className="absolute overflow-hidden bg-wall shadow-[0_30px_80px_rgb(0_0_0/0.6)]"
+      <m.div
+        className="absolute overflow-hidden bg-cell shadow-[0_30px_80px_rgb(0_0_0/0.6)]"
         style={{ borderRadius: 18 }}
         initial={{ left: from.x, top: from.y, width: from.width, height: from.height }}
         animate={{ left: target.x, top: target.y, width: target.width, height: target.height }}
         exit={{ left: from.x, top: from.y, width: from.width, height: from.height, opacity: origin ? 1 : 0 }}
-        transition={{ duration: 0.38, ease: EASE }}
+        transition={{ duration: DURATION, ease: EASE }}
       >
-        {/* Laid out at the final size, so growing never reflows it. */}
-        <motion.div
+        {/* Laid out at the final size, so growing never reflows it. While the ghost flies, the gallery's own image waits under it. */}
+        <div
+          ref={gridRef}
           className={`grid h-full gap-1.5 p-1.5 ${
             hasMedia ? 'max-md:grid-rows-[minmax(0,45%)_minmax(0,1fr)] md:grid-cols-[minmax(0,1fr)_minmax(0,380px)]' : ''
-          }`}
+          } ${source && landing && phase !== 'landed' ? '[&_[data-morph-target]_img]:opacity-0' : ''}`}
           style={{ width: target.width, height: target.height }}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1, transition: { delay: 0.12, duration: 0.25 } }}
-          exit={{ opacity: 0, transition: { duration: 0.12 } }}
         >
           {/* Media */}
           {hasMedia && (
@@ -138,8 +230,12 @@ export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
                   ))}
                 </nav>
               )}
-              <div className="min-h-0 flex-1">
-                {tab ? <TabViewer tab={tab} project={project} imageIndex={imageIndex} onImageIndex={setImageIndex} /> : <Fallback text="Nothing to show for this one yet." />}
+              <div className="min-h-0 flex-1" data-morph-fallback>
+                {tab ? (
+                  <TabViewer tab={tab} project={project} imageIndex={imageIndex} onImageIndex={setImageIndex} />
+                ) : (
+                  <Fallback text="Nothing to show for this one yet." />
+                )}
               </div>
             </section>
           )}
@@ -202,9 +298,71 @@ export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
               </ul>
             </div>
           </section>
-        </motion.div>
-      </motion.div>
+        </div>
+      </m.div>
+
+      {source && landing && (
+        <MorphGhost source={source} landing={landing} phase={phase} returnTo={returnTo} returnFades={returnFades} onLanded={land} />
+      )}
     </div>
+  );
+}
+
+/**
+ * The card's picture in flight: a frame (the crop) and the picture inside
+ * it, animated separately so the crop opens out from the card's framing to
+ * the whole image. Sits above the panel and never takes the pointer.
+ */
+function MorphGhost({
+  source,
+  landing,
+  phase,
+  returnTo,
+  returnFades,
+  onLanded,
+}: {
+  source: MorphSource;
+  landing: Landing;
+  phase: MorphPhase;
+  returnTo: MorphSource | null;
+  returnFades: boolean;
+  onLanded: () => void;
+}) {
+  const back = returnTo ?? source;
+  const flight = { duration: DURATION, ease: EASE };
+  const returning = phase === 'returning';
+  return (
+    <m.div
+      aria-hidden
+      className="pointer-events-none absolute overflow-hidden"
+      initial={{ ...toMotion(source.clip), borderRadius: source.radius, opacity: 1 }}
+      animate={{
+        ...toMotion(landing.frame),
+        borderRadius: LANDED_RADIUS,
+        opacity: phase === 'landed' ? 0 : 1,
+        transition: { ...flight, opacity: { duration: 0.2 } },
+      }}
+      exit={{
+        ...toMotion(back.clip),
+        borderRadius: back.radius,
+        opacity: returning ? 1 : 0,
+        transition: { ...flight, opacity: { duration: returning && returnFades ? DURATION * 0.5 : 0 } },
+      }}
+      onAnimationComplete={() => {
+        if (phase === 'flying') onLanded();
+      }}
+    >
+      <m.img
+        src={source.src}
+        alt=""
+        draggable={false}
+        className="absolute max-w-none object-cover"
+        style={{ objectPosition: source.objectPosition }}
+        initial={{ ...toMotion(relative(source.image, source.clip)), filter: source.filter }}
+        animate={{ ...toMotion(landing.image), filter: 'brightness(1) saturate(1)', transition: flight }}
+        exit={{ ...toMotion(relative(back.image, back.clip)), filter: back.filter, transition: flight }}
+      />
+    </m.div>
   );
 }
 

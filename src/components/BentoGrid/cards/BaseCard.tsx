@@ -6,7 +6,7 @@ import type {
   ReactNode,
   WheelEventHandler,
 } from 'react';
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import type { CardPosition, ThemeConfig } from '../BentoGrid.types';
 
 interface BaseCardProps {
@@ -54,6 +54,7 @@ export function BaseCard({
   const shell = (
     <div
       data-bento-cell
+      data-card-id={id}
       className={[
         'h-full w-full overflow-hidden transition-all duration-300 ease-out',
         shellClassName,
@@ -73,7 +74,7 @@ export function BaseCard({
   );
 
   return (
-    <motion.div
+    <m.div
       key={id}
       className={[
         positionMode,
@@ -126,6 +127,6 @@ export function BaseCard({
       ) : (
         shell
       )}
-    </motion.div>
+    </m.div>
   );
 }

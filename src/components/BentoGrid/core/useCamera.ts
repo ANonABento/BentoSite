@@ -47,11 +47,15 @@ export function useCamera({
   introZoom,
 }: UseCameraOptions): UseCameraReturn {
   const baseZoom = fitZoom(windowSize);
+  // The opening shot can sit further out than the visitor's own zoom limit, so the whole tile fits.
+  const openingZoom = introZoom != null ? baseZoom * introZoom : null;
+  const zoomMinRef = useRef<number>(CAMERA.minZoom);
+  zoomMinRef.current = openingZoom == null ? CAMERA.minZoom : Math.min(CAMERA.minZoom, openingZoom);
   const [camera, setCameraState] = useState<Camera>(
     () =>
       initialCamera ?? {
         ...DEFAULT_CAMERA,
-        zoom: introZoom ? clamp(baseZoom * introZoom, CAMERA.minZoom, baseZoom) : baseZoom,
+        zoom: openingZoom ?? baseZoom,
       },
   );
   // While the intro holds the camera zoomed out, resizes don't snap it back.
@@ -97,7 +101,7 @@ export function useCamera({
       return {
         x: updated.x,
         y: updated.y,
-        zoom: clamp(updated.zoom, CAMERA.minZoom, CAMERA.maxZoom),
+        zoom: clamp(updated.zoom, zoomMinRef.current, CAMERA.maxZoom),
       };
     });
   }, []);
@@ -174,12 +178,13 @@ export function useCamera({
   }, [baseZoom, glideZoom, stopMomentum]);
 
   // Ends the intro: glides from the zoomed-out opening to the visitor's zoom
-  // level. False if the intro had already ended.
-  const settle = useCallback((ms: number) => {
+  // level (ease in-out, or ease out when it carries on a zoom already moving).
+  // False if the intro had already ended.
+  const settle = useCallback((ms: number, easeOut = false) => {
     if (!introRef.current) return false;
     introRef.current = false;
     glideZoom(baseZoom * CAMERA.zoomLevels[levelRef.current], ms, (t) =>
-      t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2,
+      easeOut ? 1 - (1 - t) ** 3 : t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2,
     );
     return true;
   }, [baseZoom, glideZoom]);

@@ -11,12 +11,14 @@
  * The footer carries the title, the category (in its own hue) and the date,
  * or `wip` for work in progress, so the grid scans without hovering and the
  * text never sits on top of a busy screenshot, plus the one-line
- * description. The award badge sits in the image's corner, spelled out
+ * description. A card with a `preview` (a few seconds of real footage)
+ * plays it, muted and looped, over the image while it's hovered. The award badge sits in the image's corner, spelled out
  * when the card has room. Card click navigates; github/demo links live on the project page.
  */
 
 import { useState } from 'react';
 import Image from 'next/image';
+import { useReducedMotion } from 'framer-motion';
 import type { ProjectCardData, CardPosition, ThemeConfig } from '../BentoGrid.types';
 import { cardSpan } from '../BentoGrid.constants';
 import { BaseCard } from './BaseCard';
@@ -36,8 +38,6 @@ export interface ProjectCardProps {
 
 /** Featured (3-wide) compartments get the larger title. */
 const BIG_CARD_WIDTH = 600;
-/** Images that have loaded once; later copies of the card skip the fade-in. */
-const loadedImages = new Set<string>();
 /** Cards at least this wide spell the award out on the badge; narrower ones show the star. */
 const AWARD_LABEL_MIN_WIDTH = 240;
 /** With no variant chosen, cards this many columns wide or more get the footer. */
@@ -59,8 +59,6 @@ export function ProjectCard({
 }: ProjectCardProps) {
   const look = card.look ?? {};
   const image = look.image ?? card.thumbnail;
-  // A card mounting for an image already seen (another copy of the tile) shows it at once.
-  const [imageLoaded, setImageLoaded] = useState(() => Boolean(image && loadedImages.has(image)));
   const { isHovered, onHoverStart, onHoverEnd } = useCardHover();
   const big = position.width >= BIG_CARD_WIDTH;
   const hue = categoryColor(card.category);
@@ -72,6 +70,8 @@ export function ProjectCard({
   const zoom = look.zoom ?? 1;
   // A one-row card has no room for the description under its image.
   const showDescription = Boolean(card.description) && (look.description ?? position.height > 300);
+  const reducedMotion = useReducedMotion();
+  const playPreview = Boolean(card.preview) && isHovered && !reducedMotion;
 
   return (
     <BaseCard
@@ -102,7 +102,12 @@ export function ProjectCard({
         <TextBody card={card} hue={hue} big={big} highlighted={highlighted} />
       ) : (
         <>
-          <div className="relative min-h-0 flex-1 overflow-hidden bg-cell-raised">
+          <div
+            data-morph-clip
+            className="relative min-h-0 flex-1 overflow-hidden"
+            // The category colour shows at once; the image fades in over it.
+            style={{ background: `color-mix(in srgb, ${hue} 22%, var(--color-cell-raised))` }}
+          >
             {image ? (
               // The zoom wrapper scales about the focal point; the hover lift scales the image inside it.
               <div
@@ -113,14 +118,8 @@ export function ProjectCard({
                   src={image}
                   alt={card.title}
                   fill
-                  className={`object-cover transition-[opacity,transform] duration-500 group-hover:scale-[1.04] ${
-                    imageLoaded ? 'opacity-100' : 'opacity-0'
-                  }`}
+                  className="object-cover transition-transform duration-500 group-hover:scale-[1.04]"
                   style={{ objectPosition: `${focus[0]}% ${focus[1]}%`, transformOrigin: `${focus[0]}% ${focus[1]}%` }}
-                  onLoad={() => {
-                    loadedImages.add(image);
-                    setImageLoaded(true);
-                  }}
                   // The board is a few dozen images that repeat; load them all up front so panning never waits.
                   loading="eager"
                   sizes={`${Math.round(position.width * zoom * 1.5)}px`}
@@ -136,6 +135,7 @@ export function ProjectCard({
                 </span>
               </div>
             )}
+            {playPreview && <PreviewClip src={card.preview!} />}
             {card.award && (
               <span
                 className="absolute right-2 top-2 max-w-[calc(100%-1rem)] truncate rounded-md bg-black/75 px-1.5 py-1 text-[11px] font-medium leading-none text-orange backdrop-blur-sm"
@@ -226,5 +226,29 @@ function TextBody({ card, hue, big, highlighted }: { card: ProjectCardData; hue:
       ) : null}
       {card.description ? <p className="line-clamp-[8] min-h-0 overflow-hidden text-sm leading-snug text-ash">{card.description}</p> : null}
     </div>
+  );
+}
+
+/**
+ * The hover clip. It mounts only while the card is hovered (so a board of
+ * repeated tiles never holds dozens of videos) and fades in once it's
+ * actually playing, so a slow load shows the still rather than a black box.
+ */
+function PreviewClip({ src }: { src: string }) {
+  const [playing, setPlaying] = useState(false);
+  return (
+    <video
+      src={src}
+      autoPlay
+      muted
+      loop
+      playsInline
+      preload="auto"
+      aria-hidden
+      onPlaying={() => setPlaying(true)}
+      className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+        playing ? 'opacity-100' : 'opacity-0'
+      }`}
+    />
   );
 }
