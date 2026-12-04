@@ -549,6 +549,7 @@ export function DesktopCanvasView({
             cameraRef={cameraRef}
             layouts={displayLayouts}
             cardDataMap={board.cardDataMap}
+            dimmed={board.dimmed}
             radius={theme.card.borderRadius}
             boot={Boolean(intro)}
             onUnsupported={dropLiquid}

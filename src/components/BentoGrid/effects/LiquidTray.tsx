@@ -66,12 +66,16 @@ interface Slab {
   h: number;
   hue: RGB;
   lift: number;
+  /** Lift it rests at: a card the filter keeps rises a little, so the category reads in the liquid. */
+  rest: number;
 }
 
 export interface LiquidTrayProps {
   cameraRef: RefObject<Camera>;
   layouts: Map<string, CardPosition>;
   cardDataMap: Map<string, CardData>;
+  /** Card ids the filter leaves out: their glow goes dark, and the ones it keeps rise. */
+  dimmed: Set<string>;
   /** Card corner radius, board px. */
   radius: number;
   /** Flood in from the middle (the boot). */
@@ -80,7 +84,7 @@ export interface LiquidTrayProps {
   onUnsupported?: () => void;
 }
 
-export function LiquidTray({ cameraRef, layouts, cardDataMap, radius, boot = false, onUnsupported }: LiquidTrayProps) {
+export function LiquidTray({ cameraRef, layouts, cardDataMap, dimmed, radius, boot = false, onUnsupported }: LiquidTrayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const slabsRef = useRef<Slab[]>([]);
   const propsRef = useRef({ radius, boot, onUnsupported });
@@ -102,6 +106,7 @@ export function LiquidTray({ cameraRef, layouts, cardDataMap, radius, boot = fal
     };
     const previous = new Map(slabsRef.current.map((s) => [`${s.x},${s.y}`, s.lift]));
     const slabs: Slab[] = [];
+    const filtering = dimmed.size > 0;
     layouts.forEach((layout, id) => {
       if (id === SEARCH_CARD_ID) return;
       const data = cardDataMap.get(id) ?? cardDataMap.get(id.split('@')[0]);
@@ -110,10 +115,20 @@ export function LiquidTray({ cameraRef, layouts, cardDataMap, radius, boot = fal
       else if (data.type === 'project' && data.category) hue = hueOf(`--cat-${slug(data.category)}`);
       else if (data.type === 'intro') hue = hueOf(INTRO_HUE);
       else hue = hueOf(DEFAULT_HUE);
-      slabs.push({ x: layout.x, y: layout.y, w: layout.width, h: layout.height, hue, lift: previous.get(`${layout.x},${layout.y}`) ?? 0 });
+      const out = dimmed.has(id) || dimmed.has(id.split('@')[0]);
+      if (out) hue = scale(hue, 0.12);
+      slabs.push({
+        x: layout.x,
+        y: layout.y,
+        w: layout.width,
+        h: layout.height,
+        hue,
+        lift: previous.get(`${layout.x},${layout.y}`) ?? 0,
+        rest: filtering && !out && data?.type === 'project' ? 0.5 : 0,
+      });
     });
     slabsRef.current = slabs;
-  }, [layouts, cardDataMap]);
+  }, [layouts, cardDataMap, dimmed]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -266,7 +281,7 @@ function startLoop(
       if (over) ring(over, CONFIG.rimInk, 220, 10);
     }
     for (const s of slabsRef.current) {
-      const target = s === hovered ? 1 : 0;
+      const target = s === hovered ? 1 : s.rest;
       s.lift += (target - s.lift) * (target ? 0.16 : 0.1);
     }
 
