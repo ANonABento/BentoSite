@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AnimatePresence } from 'framer-motion';
-import { Viewfinder } from '@/components/Viewfinder/Viewfinder';
+import { AnimatePresence, LazyMotion, domAnimation } from 'framer-motion';
+import { Viewfinder, prefetchViewfinder } from '@/components/Viewfinder/Viewfinder';
 import { TrayFill, shouldBoot } from './TrayFill';
 import type { ViewfinderProject } from '@/components/Viewfinder/types';
 import { InfoCard, IntroCard, ProjectCard, type InfoContent, type IntroProfile } from '@/components/BentoGrid/cards';
@@ -106,6 +106,13 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
       !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
 
+  // The viewfinder's markdown chunk, fetched once the board is up so the first open doesn't wait on it.
+  useEffect(() => {
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 1500));
+    const id = idle(prefetchViewfinder);
+    return () => (window.cancelIdleCallback ?? window.clearTimeout)(id);
+  }, []);
+
   // Clicking a project opens it in the viewfinder over the board. The URL
   // follows (`/?project=<id>`), so the link can be shared and Back closes it.
   const [open, setOpen] = useState<{ id: string; origin: Rect | null } | null>(() => {
@@ -157,8 +164,9 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
     setOpen(null);
   }, []);
 
+  // `m` components everywhere on the board, with only the DOM animation features loaded (no layout or drag).
   return (
-    <>
+    <LazyMotion features={domAnimation} strict>
       <BentoGrid
         theme="premium"
         cards={cards}
@@ -173,6 +181,6 @@ export function ProjectsGridClient({ layout, projects, profile, info, details }:
       <AnimatePresence>
         {open && <Viewfinder key={open.id} project={details[open.id]} origin={open.origin} onClose={close} />}
       </AnimatePresence>
-    </>
+    </LazyMotion>
   );
 }

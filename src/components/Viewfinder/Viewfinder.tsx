@@ -12,8 +12,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import Markdown from 'react-markdown';
-import { motion, useReducedMotion } from 'framer-motion';
+import { m, useReducedMotion } from 'framer-motion';
 import { ImageGallery } from './viewers/ImageGallery';
 import { EmbedViewer, Fallback, PdfViewer, VideoViewer } from './viewers/FrameViewers';
 import { tabsFor, type ViewfinderProject, type ViewfinderTab } from './types';
@@ -38,6 +37,16 @@ interface ViewfinderProps {
   origin: ScreenRect | null;
   onClose: () => void;
 }
+
+/**
+ * The description's markdown renderer (react-markdown and its parser, ~40 KB gz) is its own chunk, kept off the
+ * board's first load. The board prefetches it while idle (`prefetchViewfinder`); until it lands the text shows plain.
+ */
+const loadMarkdown = () => import('react-markdown');
+const Markdown = dynamic(loadMarkdown, {
+  loading: () => null,
+});
+export const prefetchViewfinder = () => void loadMarkdown();
 
 const LINK_LABELS = { github: 'Source', docs: 'Write-up', liveDemo: 'Live', site: 'Website' } as const;
 /** One curve and length for the panel and the picture flying into it, so they move as one object. */
@@ -178,7 +187,7 @@ export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
 
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={project.name}>
-      <motion.div
+      <m.div
         className="absolute inset-0 bg-lacquer/75 backdrop-blur-[2px]"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -186,7 +195,7 @@ export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
         transition={{ duration: 0.16 }}
         onClick={close}
       />
-      <motion.div
+      <m.div
         className="absolute overflow-hidden bg-cell shadow-[0_30px_80px_rgb(0_0_0/0.6)]"
         style={{ borderRadius: 18 }}
         initial={{ left: from.x, top: from.y, width: from.width, height: from.height }}
@@ -290,7 +299,7 @@ export function Viewfinder({ project, origin, onClose }: ViewfinderProps) {
             </div>
           </section>
         </div>
-      </motion.div>
+      </m.div>
 
       {source && landing && (
         <MorphGhost source={source} landing={landing} phase={phase} returnTo={returnTo} returnFades={returnFades} onLanded={land} />
@@ -323,7 +332,7 @@ function MorphGhost({
   const flight = { duration: DURATION, ease: EASE };
   const returning = phase === 'returning';
   return (
-    <motion.div
+    <m.div
       aria-hidden
       className="pointer-events-none absolute overflow-hidden"
       initial={{ ...toMotion(source.clip), borderRadius: source.radius, opacity: 1 }}
@@ -343,7 +352,7 @@ function MorphGhost({
         if (phase === 'flying') onLanded();
       }}
     >
-      <motion.img
+      <m.img
         src={source.src}
         alt=""
         draggable={false}
@@ -353,7 +362,7 @@ function MorphGhost({
         animate={{ ...toMotion(landing.image), filter: 'brightness(1) saturate(1)', transition: flight }}
         exit={{ ...toMotion(relative(back.image, back.clip)), filter: back.filter, transition: flight }}
       />
-    </motion.div>
+    </m.div>
   );
 }
 
