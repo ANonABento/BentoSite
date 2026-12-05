@@ -5,7 +5,8 @@
  * they stay put when the board pans. Each style is a GLSL body that sets `col`
  * from `world` (board units), `screen` (CSS px), `z` (zoom), `t` (seconds),
  * `ptr` (screen offset from the pointer), `near` (0..1 pointer falloff) and the
- * helpers `liquid` (the tempo/reach-driven disturbance), `wave` and `trail`.
+ * helper `liquid` (the tempo/reach-driven disturbance). Styles with `sim` run
+ * a real simulation instead (fluidField.ts).
  * The switcher's sliders set uTempo (0 ink .. 1 mercury), uReach (0 one card ..
  * 1 two cards) and uAmbient (0 still .. 1 breathing).
  */
@@ -83,32 +84,6 @@ float liquid(vec2 w, float t) {
   return 1.0 - exp(-max(h, 0.0) * 0.85);
 }
 
-float wave(vec2 w, float t) {
-  float h = 0.0;
-  for (int i = 0; i < ${DROPS}; i++) {
-    vec4 d = uDrops[i];
-    float age = t - d.z;
-    if (d.w <= 0.0 || age < 0.0 || age > 3.2) continue;
-    float r = length(w - d.xy);
-    float x = r - age * 230.0;
-    float env = exp(-x * x / 9000.0) * exp(-age * 1.15) * d.w / (1.0 + r * 0.004);
-    h += sin(x * 0.075) * env;
-  }
-  return h;
-}
-
-float trail(vec2 w, float t) {
-  float g = 0.0;
-  for (int i = 0; i < ${DROPS}; i++) {
-    vec4 d = uDrops[i];
-    float age = t - d.z;
-    if (d.w <= 0.0 || age < 0.0 || age > 2.5) continue;
-    vec2 o = w - d.xy;
-    g += exp(-dot(o, o) / 14000.0) * exp(-age * 1.6) * min(d.w, 1.0);
-  }
-  return min(g, 1.5);
-}
-
 void main() {
   vec2 frag = vec2(gl_FragCoord.x, uCss.y * uDpr - gl_FragCoord.y);
   vec2 screen = frag / uDpr;
@@ -131,7 +106,7 @@ export const POSTLUDE = `
 }
 `;
 
-export type FieldStyle = { id: string; name: string; note: string; body: string };
+export type FieldStyle = { id: string; name: string; note: string; body: string; sim?: 'ink' | 'surface' };
 
 export const FIELD_STYLES: FieldStyle[] = [
   {
@@ -170,83 +145,22 @@ export const FIELD_STYLES: FieldStyle[] = [
 `,
   },
   {
-    id: 'liquid-dots',
-    name: 'Liquid dots',
-    note: 'Cascade on the liquid: a dim dot grid that floats; the liquid pushes the dots aside and lights them, and they drift back.',
-    body: `
-  float e = 4.0;
-  float h = liquid(world, t);
-  vec2 grad = vec2(liquid(world + vec2(e, 0.0), t) - h, liquid(world + vec2(0.0, e), t) - h) / e;
-  vec2 w2 = world - grad * 150.0;
-  float s = 20.0;
-  vec2 cell = (floor(w2 / s) + 0.5) * s;
-  float lit = clamp(h * 0.9, 0.0, 1.0);
-  float d = length(w2 - cell) * z;
-  float r = (1.0 + lit * 2.2) * min(z * 1.2, 1.4);
-  float dotm = 1.0 - smoothstep(r - 0.7, r + 0.7, d);
-  float fade = smoothstep(5.0, 10.0, s * z);
-  col = mix(col, mix(plum * 1.5, lilac, lit), dotm * fade * (0.5 + lit * 0.5));
-  col += violet * lit * 0.15;
-`,
+    id: 'ink',
+    name: 'Ink',
+    sim: 'ink',
+    note: 'A real fluid sim: the pointer stirs purple dye into the board; it swirls, curls and slowly fades. Click for a burst.',
+    body: '',
   },
   {
-    id: 'liquid-mesh',
-    name: 'Liquid mesh',
-    note: 'Shock mesh, gooey: a faint violet net that the liquid bends; lines glow while bent and settle back.',
-    body: `
-  float e = 4.0;
-  float h = liquid(world, t);
-  vec2 grad = vec2(liquid(world + vec2(e, 0.0), t) - h, liquid(world + vec2(0.0, e), t) - h) / e;
-  vec2 w2 = world - grad * 190.0;
-  float s = 40.0;
-  vec2 gd = abs(fract(w2 / s + 0.5) - 0.5) * s * z;
-  float energy = clamp(h * 0.9, 0.0, 1.0);
-  float line = 1.0 - smoothstep(0.0, 1.0 + energy * 1.3, min(gd.x, gd.y));
-  float fade = smoothstep(6.0, 14.0, s * z);
-  col = mix(col, mix(plum * 1.6, lilac, energy), line * fade * (0.35 + energy * 0.65));
-  col += violet * energy * 0.12;
-`,
-  },
-  {
-    id: 'cascade',
-    name: 'Cascade (old)',
-    note: 'Last round, for comparison: a dim dot grid; quick ripples light the dots they pass.',
-    body: `
-  float s = 20.0;
-  vec2 cell = (floor(world / s) + 0.5) * s;
-  float h = wave(cell, t);
-  float g = trail(cell, t);
-  float lit = clamp(max(h, 0.0) * 1.3 + g * 0.45, 0.0, 1.0);
-  float d = length(world - cell) * z;
-  float r = (1.0 + lit * 2.6) * min(z * 1.2, 1.4);
-  float dotm = 1.0 - smoothstep(r - 0.7, r + 0.7, d);
-  float fade = smoothstep(5.0, 10.0, s * z);
-  col = mix(col, mix(plum * 1.5, lilac, lit), dotm * fade * (0.55 + lit * 0.45));
-  col += violet * lit * 0.12;
-`,
-  },
-  {
-    id: 'mesh',
-    name: 'Shock mesh (old)',
-    note: 'Last round, for comparison: a faint grid that quick ripples bend.',
-    body: `
-  float e = 3.0;
-  float h = wave(world, t);
-  float hx = wave(world + vec2(e, 0.0), t) - h;
-  float hy = wave(world + vec2(0.0, e), t) - h;
-  vec2 w2 = world + vec2(hx, hy) / e * 140.0;
-  float s = 40.0;
-  vec2 gd = abs(fract(w2 / s + 0.5) - 0.5) * s * z;
-  float energy = clamp(abs(h) * 1.4, 0.0, 1.0);
-  float line = 1.0 - smoothstep(0.0, 1.0 + energy * 1.2, min(gd.x, gd.y));
-  float fade = smoothstep(6.0, 14.0, s * z);
-  col = mix(col, mix(plum * 1.6, lilac, energy), line * fade * (0.4 + energy * 0.6));
-  col += violet * energy * 0.1;
-`,
+    id: 'surface',
+    name: 'Surface',
+    sim: 'surface',
+    note: 'A simulated water surface: the pointer drags a wake, waves spread, bounce and interfere, and the light catches them. Click to drop a stone.',
+    body: '',
   },
 ];
 
-export const DEFAULT_STYLE = 'channels';
+export const DEFAULT_STYLE = 'ink';
 
 export type FieldParams = { tempo: number; reach: number; ambient: number };
 export const DEFAULT_PARAMS: FieldParams = { tempo: 0.5, reach: 0.5, ambient: 0.4 };

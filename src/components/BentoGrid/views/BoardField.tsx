@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { runFluid } from './fluidField';
 import { DEFAULT_PARAMS, DEFAULT_STYLE, DROPS, FIELD_STYLES, styleSource, type FieldParams } from './fieldStyles';
 import type { Camera } from '../BentoGrid.types';
 
@@ -164,6 +165,11 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const sim = FIELD_STYLES.find((s) => s.id === style)?.sim;
+    if (sim) {
+      const stop = runFluid(canvas, cameraRef, paramsRef, sim);
+      if (stop) return stop;
+    }
     const gl = canvas.getContext('webgl', {
       alpha: false,
       antialias: false,
@@ -175,7 +181,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
     gl.getExtension('OES_standard_derivatives');
 
     const vs = compile(gl, gl.VERTEX_SHADER, VERT);
-    const fs = compile(gl, gl.FRAGMENT_SHADER, styleSource(style));
+    const fs = compile(gl, gl.FRAGMENT_SHADER, styleSource(sim ? 'channels' : style));
     if (!vs || !fs) return;
     const program = gl.createProgram();
     if (!program) return;
