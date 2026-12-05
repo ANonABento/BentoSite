@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { DEFAULT_STYLE, DROPS, FIELD_STYLES, styleSource } from './fieldStyles';
+import { DEFAULT_PARAMS, DEFAULT_STYLE, DROPS, FIELD_STYLES, styleSource, type FieldParams } from './fieldStyles';
 import type { Camera } from '../BentoGrid.types';
 
 /*
@@ -47,7 +47,31 @@ function initialStyle() {
   return FIELD_STYLES.some((s) => s.id === id) ? id : DEFAULT_STYLE;
 }
 
-function StylePicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+function initialParams(): FieldParams {
+  try {
+    return { ...DEFAULT_PARAMS, ...JSON.parse(window.localStorage.getItem('bg-params') ?? '{}') };
+  } catch {
+    return DEFAULT_PARAMS;
+  }
+}
+
+const SLIDERS: { key: keyof FieldParams; label: string; lo: string; hi: string }[] = [
+  { key: 'tempo', label: 'Tempo', lo: 'ink', hi: 'mercury' },
+  { key: 'reach', label: 'Reach', lo: '1 card', hi: '2 cards' },
+  { key: 'ambient', label: 'Ambient', lo: 'still', hi: 'breathing' },
+];
+
+function StylePicker({
+  value,
+  onChange,
+  params,
+  onParams,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+  params: FieldParams;
+  onParams: (p: FieldParams) => void;
+}) {
   const current = FIELD_STYLES.find((s) => s.id === value);
   return createPortal(
     <div
@@ -72,6 +96,27 @@ function StylePicker({ value, onChange }: { value: string; onChange: (id: string
         ))}
       </div>
       {current && <p className="mt-2 leading-snug text-[#a39a90]">{current.note}</p>}
+      <div className="mt-3 space-y-2">
+        {SLIDERS.map((sl) => (
+          <label key={sl.key} className="block">
+            <div className="flex justify-between text-[#a39a90]">
+              <span className="text-[#f2ece2]">{sl.label}</span>
+              <span>
+                {sl.lo} · {sl.hi}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={params[sl.key]}
+              onChange={(e) => onParams({ ...params, [sl.key]: Number(e.target.value) })}
+              className="w-full accent-[#a78bfa]"
+            />
+          </label>
+        ))}
+      </div>
     </div>,
     document.body,
   );
@@ -81,11 +126,21 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [style, setStyle] = useState(DEFAULT_STYLE);
   const [mounted, setMounted] = useState(false);
+  const [params, setParams] = useState(DEFAULT_PARAMS);
+  const paramsRef = useRef(DEFAULT_PARAMS);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the URL/localStorage after hydration
     setStyle(initialStyle());
+    const p = initialParams();
+    setParams(p);
+    paramsRef.current = p;
     setMounted(true);
   }, []);
+  const tune = (p: FieldParams) => {
+    setParams(p);
+    paramsRef.current = p;
+    window.localStorage.setItem('bg-params', JSON.stringify(p));
+  };
   const pick = (id: string) => {
     setStyle(id);
     window.localStorage.setItem('bg-style', id);
@@ -147,6 +202,9 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
     const uMotion = gl.getUniformLocation(program, 'uMotion');
     const uVel = gl.getUniformLocation(program, 'uVel');
     const uDrops = gl.getUniformLocation(program, 'uDrops');
+    const uTempo = gl.getUniformLocation(program, 'uTempo');
+    const uReach = gl.getUniformLocation(program, 'uReach');
+    const uAmbient = gl.getUniformLocation(program, 'uAmbient');
 
     // Ripples the pointer drops into the board: x, y (board units), start (s), strength.
     const drops = new Float32Array(DROPS * 4);
@@ -220,6 +278,9 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
       gl.uniform1f(uMotion, motion.v);
       gl.uniform2f(uVel, motion.vx, motion.vy);
       gl.uniform4fv(uDrops, drops);
+      gl.uniform1f(uTempo, paramsRef.current.tempo);
+      gl.uniform1f(uReach, paramsRef.current.reach);
+      gl.uniform1f(uAmbient, paramsRef.current.ambient);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
 
@@ -252,9 +313,9 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
       // A drop every so often while the pointer moves; a faster pointer drops harder ones.
       const now = performance.now();
       const moved = Math.hypot(pointer.x - last.x, pointer.y - last.y);
-      if (pointer.target && (!last.seen || (moved > 34 && now - last.at > 60))) {
+      if (pointer.target && (!last.seen || (moved > 44 && now - last.at > 85))) {
         const speed = last.seen ? moved / Math.max(16, now - last.at) : 0;
-        addDrop(pointer.x, pointer.y, Math.min(1, 0.35 + speed * 0.6));
+        addDrop(pointer.x, pointer.y, Math.min(1, 0.6 + speed * 0.3));
         last.x = pointer.x;
         last.y = pointer.y;
         last.at = now;
@@ -315,7 +376,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
   return (
     <>
       <canvas key={style} ref={canvasRef} aria-hidden className="board-field pointer-events-none absolute inset-0 h-full w-full" />
-      {mounted && <StylePicker value={style} onChange={pick} />}
+      {mounted && <StylePicker value={style} onChange={pick} params={params} onParams={tune} />}
     </>
   );
 }
