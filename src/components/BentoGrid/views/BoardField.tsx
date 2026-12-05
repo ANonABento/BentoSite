@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { DEFAULT_STYLE, FIELD_STYLES, styleSource } from './fieldStyles';
 import type { Camera } from '../BentoGrid.types';
 
 /*
@@ -18,87 +20,6 @@ void main() {
 }
 `;
 
-const FRAG = `
-precision highp float;
-uniform vec2 uCss;
-uniform float uDpr;
-uniform vec2 uCam;
-uniform float uZoom;
-uniform float uTime;
-uniform vec2 uPointer;
-uniform float uPoint;
-uniform float uMotion;
-uniform vec2 uVel;
-
-float hash(vec2 p) {
-  p = fract(p * vec2(123.34, 345.45));
-  p += dot(p, p + 34.345);
-  return fract(p.x * p.y);
-}
-
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
-}
-
-float fbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  for (int i = 0; i < 4; i++) {
-    v += a * noise(p);
-    p = p * 2.03 + vec2(1.7, 9.2);
-    a *= 0.5;
-  }
-  return v;
-}
-
-float thread(float x) {
-  return pow(max(x, 0.0), 2.0);
-}
-
-void main() {
-  vec2 frag = vec2(gl_FragCoord.x, uCss.y * uDpr - gl_FragCoord.y);
-  vec2 screen = frag / uDpr;
-  vec2 world = (screen - uCss * 0.5) / max(uZoom, 0.001) - uCam;
-
-  float t = uTime;
-  // About one thread per card, so a seam anywhere on the board is in the current.
-  vec2 p = world * 0.0042;
-  p += uVel / max(uZoom, 0.001) * 0.00035;
-
-  // A wide, shallow shove. Strength stays well below 1: at 1 the middle folds
-  // inside out and the arcs read as a lens or a vortex.
-  vec2 fromPtr = screen - uPointer;
-  float push = uPoint * exp(-dot(fromPtr, fromPtr) / (520.0 * 520.0));
-  p -= fromPtr / max(uZoom, 0.001) * 0.0042 * push * 0.58;
-
-  vec2 drift = vec2(t * 0.055, t * 0.038);
-  float wx = fbm(p * 0.72 + drift);
-  float wy = fbm(p * 0.72 - drift.yx + vec2(4.2, 1.3));
-  vec2 q = p + (vec2(wx, wy) - 0.5) * (1.7 + uMotion * 0.8);
-
-  float s1 = sin(dot(q, vec2(5.2, 1.15)) - t * 0.62);
-  float s2 = sin(dot(q, vec2(-1.25, 4.6)) + t * 0.48);
-  float s3 = sin(dot(q, vec2(3.1, -3.4)) + t * 0.33 + (wx - 0.5) * 2.4);
-  float veins = thread(s1) * 0.72 + thread(s2) * 0.62 + thread(s3) * 0.5;
-  float breath = 0.78 + 0.22 * sin(t * 0.85 + q.x * 0.7 + q.y);
-
-  vec3 wall = vec3(0.1647, 0.1412, 0.1294);
-  vec3 quiet = vec3(0.30, 0.17, 0.46);
-  vec3 seam = vec3(0.62, 0.45, 0.98);
-
-  float tone = clamp(0.35 + 0.65 * wy, 0.0, 1.0);
-  vec3 col = mix(wall, quiet, tone);
-  col = mix(col, seam, clamp(veins, 0.0, 1.0) * breath);
-  gl_FragColor = vec4(col, 1.0);
-}
-`;
 
 /**
  * Backing-store pixels per CSS pixel. The field is soft noise, so half of a retina screen's density looks the
@@ -112,14 +33,78 @@ function compile(gl: WebGLRenderingContext, type: number, source: string) {
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    console.warn('[BoardField]', gl.getShaderInfoLog(shader));
     gl.deleteShader(shader);
     return null;
   }
   return shader;
 }
 
+function initialStyle() {
+  if (typeof window === 'undefined') return DEFAULT_STYLE;
+  const fromUrl = new URLSearchParams(window.location.search).get('bg');
+  const id = fromUrl ?? window.localStorage.getItem('bg-style') ?? DEFAULT_STYLE;
+  return FIELD_STYLES.some((s) => s.id === id) ? id : DEFAULT_STYLE;
+}
+
+function StylePicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const current = FIELD_STYLES.find((s) => s.id === value);
+  return createPortal(
+    <div
+      onPointerDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      style={{ position: 'fixed', left: 16, bottom: 16, zIndex: 9999, width: 260 }}
+      className="rounded-xl border border-white/10 bg-black/75 p-3 text-xs text-[#f2ece2] backdrop-blur"
+    >
+      <div className="mb-2 font-crt text-sm tracking-wide text-[#a78bfa]">BACKGROUND</div>
+      <div className="grid grid-cols-3 gap-1">
+        {FIELD_STYLES.map((s, i) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => onChange(s.id)}
+            className={`rounded-md px-1.5 py-1 text-left leading-tight transition-colors ${
+              s.id === value ? 'bg-[#a78bfa] text-black' : 'bg-white/5 hover:bg-white/15'
+            }`}
+          >
+            <span className="opacity-50">{i + 1}</span> {s.name}
+          </button>
+        ))}
+      </div>
+      {current && <p className="mt-2 leading-snug text-[#a39a90]">{current.note}</p>}
+    </div>,
+    document.body,
+  );
+}
+
 export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [style, setStyle] = useState(DEFAULT_STYLE);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the URL/localStorage after hydration
+    setStyle(initialStyle());
+    setMounted(true);
+  }, []);
+  const pick = (id: string) => {
+    setStyle(id);
+    window.localStorage.setItem('bg-style', id);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      const n = Number(e.key);
+      if (n >= 1 && n <= FIELD_STYLES.length) {
+        const id = FIELD_STYLES[n - 1].id;
+        setStyle(id);
+        window.localStorage.setItem('bg-style', id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -132,9 +117,10 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
       powerPreference: 'low-power',
     });
     if (!gl) return;
+    gl.getExtension('OES_standard_derivatives');
 
     const vs = compile(gl, gl.VERTEX_SHADER, VERT);
-    const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, styleSource(style));
     if (!vs || !fs) return;
     const program = gl.createProgram();
     if (!program) return;
@@ -289,7 +275,12 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
       gl.deleteShader(fs);
       gl.deleteBuffer(buffer);
     };
-  }, [cameraRef]);
+  }, [cameraRef, style]);
 
-  return <canvas ref={canvasRef} aria-hidden className="board-field pointer-events-none absolute inset-0 h-full w-full" />;
+  return (
+    <>
+      <canvas key={style} ref={canvasRef} aria-hidden className="board-field pointer-events-none absolute inset-0 h-full w-full" />
+      {mounted && <StylePicker value={style} onChange={pick} />}
+    </>
+  );
 }
