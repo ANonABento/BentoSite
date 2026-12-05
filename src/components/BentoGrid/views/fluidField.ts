@@ -145,16 +145,42 @@ void main() {
   o = vec4(next * open, s.x * open, 0.0, 1.0);
 }`;
 
+// For display only: carry the liquid a few cells into the walls, from the nearest open cells, so
+// the colour runs right up to each card's edge and into its rounded corners instead of fading to
+// dark where the square, half-resolution wall map begins. Alpha marks cells that have a value.
+const EXTEND = `${HEAD}
+uniform sampler2D uSrc; uniform float uFirst; uniform vec2 uTexel;
+vec4 S(vec2 uv) { vec4 v = texture(uSrc, uv); return vec4(v.rgb, uFirst > 0.5 ? 1.0 - solid(uv) : v.a); }
+void main() {
+  vec4 c = S(vUv);
+  if (c.a > 0.5) { o = vec4(c.rgb, 1.0); return; }
+  vec3 acc = vec3(0.0);
+  float w = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      if (i == 0 && j == 0) continue;
+      vec4 n = S(vUv + vec2(float(i), float(j)) * uTexel);
+      acc += n.rgb * n.a;
+      w += n.a;
+    }
+  }
+  o = w > 0.0 ? vec4(acc / w, 1.0) : vec4(0.0);
+}`;
+
 const SHOW_INK = `${HEAD}${NOISE}
 uniform sampler2D uDye;
 uniform vec2 uTexel;
+uniform float uDebug;
 void main() {
   float d = texture(uDye, vUv).r;
   float dx = texture(uDye, vR).r - texture(uDye, vL).r;
   float dy = texture(uDye, vT).r - texture(uDye, vB).r;
   // In a seam (a wall within a few cells) the liquid is a thin line, so it glows harder than in an open pool.
-  vec2 e3 = uTexel * 3.0;
+  // Eight directions, a little further out, so the middle of a crossing (further from every wall than
+  // a straight seam is) still counts as seam and doesn't drop to pool brightness.
+  vec2 e3 = uTexel * 4.0;
   float seam = max(max(solid(vUv + vec2(e3.x, 0.0)), solid(vUv - vec2(e3.x, 0.0))), max(solid(vUv + vec2(0.0, e3.y)), solid(vUv - vec2(0.0, e3.y))));
+  seam = max(seam, max(max(solid(vUv + e3), solid(vUv - e3)), max(solid(vUv + vec2(e3.x, -e3.y)), solid(vUv + vec2(-e3.x, e3.y)))));
   float a = 1.0 - exp(-max(d, 0.0) * mix(0.8, 3.6, seam));
   vec3 n = normalize(vec3(-dx * 6.0, -dy * 6.0, 1.0));
   float sheen = pow(max(dot(n, normalize(vec3(-0.35, 0.5, 1.0))), 0.0), 24.0);
@@ -163,6 +189,7 @@ void main() {
   col = mix(col, violet, smoothstep(0.25, 0.9, a) * 0.85);
   col += lilac * sheen * a * 0.35;
   o = vec4(col, 1.0);
+  if (uDebug > 0.5) o = vec4(solid(vUv), d, 0.0, 1.0);
 }`;
 
 const SHOW_SURFACE = `${HEAD}${NOISE}
@@ -241,6 +268,7 @@ export function runFluid(
     splat: program(SPLAT),
     wave: program(WAVE),
     showInk: program(SHOW_INK),
+    extend: program(EXTEND),
     showSurface: program(SHOW_SURFACE),
   };
   if (programs.some((p) => !gl.getProgramParameter(p, gl.LINK_STATUS))) return null;
@@ -343,7 +371,7 @@ export function runFluid(
   // Sim state, rebuilt when the canvas changes size.
   let W = 0;
   let H = 0;
-  let vel: Double, dye: Double, pressure: Double, divergence: Target, curl: Target, state: Double, solidMap: Target;
+  let ext: Double, vel: Double, dye: Double, pressure: Double, divergence: Target, curl: Target, state: Double, solidMap: Target;
   const build = (w: number, h: number) => {
     freeTargets();
     W = w;
@@ -352,6 +380,7 @@ export function runFluid(
     const sw = Math.max(32, Math.round(w / 2));
     const sh = Math.max(32, Math.round(h / 2));
     solidMap = target(sw, sh);
+    ext = double(sw, sh);
     if (kind === 'ink') {
       vel = double(sw, sh);
       pressure = double(sw, sh);
@@ -450,6 +479,7 @@ export function runFluid(
       splat(vel, pointer.x, pointer.y, [dx * k * 0.6, -dy * k * 0.6, 0, 0], radius, push);
       splat(dye, pointer.x, pointer.y, [Math.min(0.35, 0.04 + moved * 0.004), 0, 0, 0], radius * 0.8);
     }
+    if (new URLSearchParams(window.location.search).get('bgdemo')?.includes('flood')) splat(dye, W / 2, H / 2, [0.05, 0, 0, 0], W * 2);
     for (const c of pointer.clicks) {
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
@@ -492,7 +522,16 @@ export function runFluid(
 
   const show = (cam: Camera, now: number, prm: FieldParams) => {
     const p = kind === 'ink' ? P.showInk : P.showSurface;
-    const src = kind === 'surface' ? state.read : dye.read;
+    let src = kind === 'surface' ? state.read : dye.read;
+    const noExt = new URLSearchParams(window.location.search).has('noext');
+    for (let i = 0; i < (noExt ? 0 : 6); i++) {
+      bind(P.extend, src.w, src.h);
+      bindTex(P.extend, 'uSrc', src);
+      gl.uniform1f(P.extend.u('uFirst'), i === 0 ? 1 : 0);
+      blit(ext.write);
+      ext.swap();
+      src = ext.read;
+    }
     bind(p, src.w, src.h);
     bindTex(p, kind === 'surface' ? 'uState' : 'uDye', src);
     gl.uniform2f(p.u('uCss'), W, H);
@@ -500,6 +539,7 @@ export function runFluid(
     gl.uniform1f(p.u('uZoom'), cam.zoom);
     gl.uniform1f(p.u('uTime'), now / 1000);
     gl.uniform1f(p.u('uAmbient'), prm.ambient);
+    gl.uniform1f(p.u('uDebug'), new URLSearchParams(window.location.search).has('bgmask') ? 1 : 0);
     blit(null);
   };
 
@@ -510,7 +550,7 @@ export function runFluid(
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   // Test hook: ?bgdemo moves a fake pointer in loops and lifts the field above the cards.
   const demo = new URLSearchParams(window.location.search).has('bgdemo');
-  if (demo) {
+  if (demo && new URLSearchParams(window.location.search).get('bgdemo')?.includes('nolift') !== true) {
     canvas.style.position = 'fixed';
     canvas.style.zIndex = '50';
   }
