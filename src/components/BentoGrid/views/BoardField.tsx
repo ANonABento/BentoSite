@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { DEFAULT_STYLE, FIELD_STYLES, styleSource } from './fieldStyles';
+import { DEFAULT_STYLE, DROPS, FIELD_STYLES, styleSource } from './fieldStyles';
 import type { Camera } from '../BentoGrid.types';
 
 /*
@@ -146,6 +146,23 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
     const uPoint = gl.getUniformLocation(program, 'uPoint');
     const uMotion = gl.getUniformLocation(program, 'uMotion');
     const uVel = gl.getUniformLocation(program, 'uVel');
+    const uDrops = gl.getUniformLocation(program, 'uDrops');
+
+    // Ripples the pointer drops into the board: x, y (board units), start (s), strength.
+    const drops = new Float32Array(DROPS * 4);
+    let nextDrop = 0;
+    const last = { x: 0, y: 0, at: 0, seen: false };
+    const addDrop = (sx: number, sy: number, strength: number) => {
+      const cam = cameraRef.current;
+      if (!cam) return;
+      const zoom = Math.max(cam.zoom, 0.001);
+      const i = nextDrop * 4;
+      drops[i] = (sx - canvas.clientWidth / 2) / zoom - cam.x;
+      drops[i + 1] = (sy - canvas.clientHeight / 2) / zoom - cam.y;
+      drops[i + 2] = performance.now() / 1000;
+      drops[i + 3] = strength;
+      nextDrop = (nextDrop + 1) % DROPS;
+    };
 
     const pointer = { x: 0, y: 0, px: 0, py: 0, seen: false, target: 0, amt: 0 };
     const motion = { v: 0, vx: 0, vy: 0, cam: null as Camera | null, at: 0 };
@@ -202,6 +219,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
       gl.uniform1f(uPoint, pointer.amt);
       gl.uniform1f(uMotion, motion.v);
       gl.uniform2f(uVel, motion.vx, motion.vy);
+      gl.uniform4fv(uDrops, drops);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     };
 
@@ -231,6 +249,21 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
         pointer.seen = true;
       }
       pointer.target = rect.width > 0 && pointer.x >= 0 && pointer.y >= 0 && pointer.x <= rect.width && pointer.y <= rect.height ? 1 : 0;
+      // A drop every so often while the pointer moves; a faster pointer drops harder ones.
+      const now = performance.now();
+      const moved = Math.hypot(pointer.x - last.x, pointer.y - last.y);
+      if (pointer.target && (!last.seen || (moved > 34 && now - last.at > 60))) {
+        const speed = last.seen ? moved / Math.max(16, now - last.at) : 0;
+        addDrop(pointer.x, pointer.y, Math.min(1, 0.35 + speed * 0.6));
+        last.x = pointer.x;
+        last.y = pointer.y;
+        last.at = now;
+        last.seen = true;
+      }
+    };
+    const onDown = (event: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      addDrop(event.clientX - rect.left, event.clientY - rect.top, 1.8);
     };
     const onLeave = () => {
       pointer.target = 0;
@@ -255,6 +288,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
     };
 
     window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerdown', onDown, { passive: true });
     document.addEventListener('pointerleave', onLeave);
     reducedQuery.addEventListener('change', start);
     const observer = new ResizeObserver(() => {
@@ -267,6 +301,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
       stopped = true;
       stopLoop();
       window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerdown', onDown);
       document.removeEventListener('pointerleave', onLeave);
       reducedQuery.removeEventListener('change', start);
       observer.disconnect();

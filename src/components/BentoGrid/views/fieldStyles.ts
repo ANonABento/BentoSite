@@ -1,9 +1,15 @@
 /*
- * Experiment: alternative looks for the tray walls. Each style is a GLSL body
- * that sets `col` from `world` (board units), `screen` (CSS px), `z` (zoom),
- * `t` (seconds), `ptr` (screen offset from the pointer) and `near` (0..1 pointer
- * falloff, wide). Pick one with ?bg=<id> or the switcher.
+ * Experiment: purple looks for the tray walls, driven by the pointer. The
+ * pointer drops ripples into the board as it moves (a click drops a big one);
+ * each is a world position, a start time and a strength in `uDrops`, so they
+ * stay put when the board pans. Each style is a GLSL body that sets `col`
+ * from `world` (board units), `screen` (CSS px), `z` (zoom), `t` (seconds),
+ * `ptr` (screen offset from the pointer), `near` (0..1 pointer falloff) and the
+ * helpers `wave` (ripple height) and `trail` (where the pointer has just been).
+ * Pick one with ?bg=<id>, the 1-9 keys or the switcher.
  */
+
+export const DROPS = 16;
 
 export const PRELUDE = `
 #extension GL_OES_standard_derivatives : enable
@@ -17,6 +23,7 @@ uniform vec2 uPointer;
 uniform float uPoint;
 uniform float uMotion;
 uniform vec2 uVel;
+uniform vec4 uDrops[${DROPS}];
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 345.45));
@@ -41,6 +48,35 @@ float fbm(vec2 p) {
 }
 float thread(float x) { return pow(max(x, 0.0), 2.0); }
 
+// Rings spreading out from each drop: a short wave packet that travels at
+// 'speed' board units a second and fades with age and distance.
+float wave(vec2 w, float t) {
+  float h = 0.0;
+  for (int i = 0; i < ${DROPS}; i++) {
+    vec4 d = uDrops[i];
+    float age = t - d.z;
+    if (d.w <= 0.0 || age < 0.0 || age > 3.2) continue;
+    float r = length(w - d.xy);
+    float x = r - age * 230.0;
+    float env = exp(-x * x / 9000.0) * exp(-age * 1.15) * d.w / (1.0 + r * 0.004);
+    h += sin(x * 0.075) * env;
+  }
+  return h;
+}
+
+// A soft glow where the pointer has just been, fading over a second or so.
+float trail(vec2 w, float t) {
+  float g = 0.0;
+  for (int i = 0; i < ${DROPS}; i++) {
+    vec4 d = uDrops[i];
+    float age = t - d.z;
+    if (d.w <= 0.0 || age < 0.0 || age > 2.5) continue;
+    vec2 o = w - d.xy;
+    g += exp(-dot(o, o) / 14000.0) * exp(-age * 1.6) * min(d.w, 1.0);
+  }
+  return min(g, 1.5);
+}
+
 void main() {
   vec2 frag = vec2(gl_FragCoord.x, uCss.y * uDpr - gl_FragCoord.y);
   vec2 screen = frag / uDpr;
@@ -49,8 +85,11 @@ void main() {
   float t = uTime;
   vec2 ptr = screen - uPointer;
   float near = uPoint * exp(-dot(ptr, ptr) / (420.0 * 420.0));
-  vec3 wall = vec3(0.1647, 0.1412, 0.1294);
-  vec3 col = wall;
+  vec3 deep = vec3(0.10, 0.065, 0.16);
+  vec3 plum = vec3(0.24, 0.14, 0.40);
+  vec3 violet = vec3(0.62, 0.45, 0.98);
+  vec3 lilac = vec3(0.88, 0.80, 1.0);
+  vec3 col = deep;
 `;
 
 export const POSTLUDE = `
@@ -64,8 +103,9 @@ export const FIELD_STYLES: FieldStyle[] = [
   {
     id: 'current',
     name: 'Violet current',
-    note: 'What ships now: warped violet threads, parted by the pointer.',
+    note: 'What ships now, for reference: warped violet threads everywhere, parted by the pointer.',
     body: `
+  vec3 wall = vec3(0.1647, 0.1412, 0.1294);
   vec2 p = world * 0.0042;
   p += uVel / z * 0.00035;
   float push = uPoint * exp(-dot(ptr, ptr) / (520.0 * 520.0));
@@ -79,158 +119,107 @@ export const FIELD_STYLES: FieldStyle[] = [
   float s3 = sin(dot(q, vec2(3.1, -3.4)) + t * 0.33 + (wx - 0.5) * 2.4);
   float veins = thread(s1) * 0.72 + thread(s2) * 0.62 + thread(s3) * 0.5;
   float breath = 0.78 + 0.22 * sin(t * 0.85 + q.x * 0.7 + q.y);
-  vec3 quiet = vec3(0.30, 0.17, 0.46);
-  vec3 seam = vec3(0.62, 0.45, 0.98);
   float tone = clamp(0.35 + 0.65 * wy, 0.0, 1.0);
-  col = mix(wall, quiet, tone);
-  col = mix(col, seam, clamp(veins, 0.0, 1.0) * breath);
+  col = mix(wall, vec3(0.30, 0.17, 0.46), tone);
+  col = mix(col, violet, clamp(veins, 0.0, 1.0) * breath);
 `,
   },
   {
-    id: 'quiet',
-    name: 'Quiet tray',
-    note: 'Flat wall colour, film grain, a soft warm light that follows the pointer. Lets the cards do the talking.',
+    id: 'ripple',
+    name: 'Ripple',
+    note: 'A still purple pool. The pointer drags rings through it; crests catch the light and run along the seams.',
     body: `
-  float grain = hash(floor(screen) + fract(t * 7.0) * 91.0) - 0.5;
-  float lit = uPoint * exp(-dot(ptr, ptr) / (360.0 * 360.0));
-  float slow = fbm(world * 0.0012 + t * 0.01) - 0.5;
-  col = wall * (0.86 + slow * 0.25);
-  col += vec3(0.95, 0.55, 0.30) * lit * 0.13;
-  col += grain * 0.035;
+  float amb = fbm(world * 0.0016 + vec2(t * 0.015, -t * 0.01));
+  col = mix(deep, plum, amb * 0.7);
+  float h = wave(world, t);
+  float slope = length(vec2(dFdx(h), dFdy(h))) * z;
+  col = mix(col, violet, clamp(h * 0.75, 0.0, 1.0));
+  col *= 1.0 - clamp(-h, 0.0, 1.0) * 0.4;
+  col += lilac * smoothstep(0.03, 0.09, slope) * clamp(abs(h) * 2.0, 0.0, 1.0) * 0.35;
 `,
   },
   {
-    id: 'dots',
-    name: 'Dot grid',
-    note: 'A canvas-app dot grid locked to the board (Figma/tldraw). Dots near the pointer swell and light up.',
+    id: 'cascade',
+    name: 'Cascade',
+    note: 'A dim violet dot grid. Each ripple lights the dots it passes, one ring of dots after another.',
     body: `
-  float spacing = 22.0;
-  vec2 f = (fract(world / spacing) - 0.5) * spacing * z;
-  float d = length(f);
-  float lit = uPoint * exp(-dot(ptr, ptr) / (150.0 * 150.0));
-  float r = 1.05 + lit * 1.9;
+  col = mix(deep, plum, fbm(world * 0.0016 + t * 0.01) * 0.5);
+  float s = 20.0;
+  vec2 cell = (floor(world / s) + 0.5) * s;
+  float h = wave(cell, t);
+  float g = trail(cell, t);
+  float lit = clamp(max(h, 0.0) * 1.3 + g * 0.45, 0.0, 1.0);
+  float d = length(world - cell) * z;
+  float r = (1.0 + lit * 2.6) * min(z * 1.2, 1.4);
   float dotm = 1.0 - smoothstep(r - 0.7, r + 0.7, d);
-  float fadeZoom = smoothstep(5.0, 11.0, spacing * z);
-  vec2 major = abs(fract(world / (spacing * 8.0) + 0.5) - 0.5) * spacing * 8.0 * z;
-  float line = 1.0 - smoothstep(0.0, 1.0, min(major.x, major.y));
-  col = wall * 0.82;
-  col = mix(col, vec3(0.36, 0.32, 0.30), line * 0.35);
-  col = mix(col, mix(vec3(0.42, 0.37, 0.34), vec3(0.72, 0.58, 1.0), lit), dotm * fadeZoom * (0.7 + lit * 0.3));
+  float fade = smoothstep(5.0, 10.0, s * z);
+  col = mix(col, mix(plum * 1.5, lilac, lit), dotm * fade * (0.55 + lit * 0.45));
+  col += violet * lit * 0.12;
 `,
   },
   {
-    id: 'topo',
-    name: 'Topographic',
-    note: 'Contour lines over slowly shifting terrain; every fifth line is an index line. The pointer raises a hill.',
+    id: 'wake',
+    name: 'Wake',
+    note: 'The violet current, asleep until the pointer passes: threads wake up and glow in its wake, bent by its ripples.',
     body: `
-  vec2 p = world * 0.0021;
-  float h = fbm(p + vec2(t * 0.012, -t * 0.008)) * 1.4 + fbm(p * 2.3 - t * 0.01) * 0.25;
-  h += uPoint * exp(-dot(ptr, ptr) / (300.0 * 300.0)) * 0.35;
-  float lv = h * 14.0;
-  float w = fwidth(lv);
-  float fl = abs(fract(lv) - 0.5);
-  float line = 1.0 - smoothstep(0.0, w * 1.1, 0.5 - fl);
-  float idx = step(4.5, mod(floor(lv + 0.5), 5.0));
-  vec3 base = mix(wall * 0.8, vec3(0.20, 0.15, 0.24), smoothstep(0.3, 1.1, h));
-  col = base;
-  col = mix(col, vec3(0.46, 0.36, 0.66), line * (0.45 + idx * 0.45));
+  vec2 p = world * 0.0042;
+  float g = trail(world, t);
+  float h = wave(world, t);
+  vec2 drift = vec2(t * 0.05, t * 0.035);
+  float wx = fbm(p * 0.72 + drift);
+  float wy = fbm(p * 0.72 - drift.yx + vec2(4.2, 1.3));
+  vec2 q = p + (vec2(wx, wy) - 0.5) * 1.7 + h * 0.07;
+  float s1 = sin(dot(q, vec2(5.2, 1.15)) - t * (0.6 + g * 1.4));
+  float s2 = sin(dot(q, vec2(-1.25, 4.6)) + t * (0.45 + g * 1.2));
+  float veins = thread(s1) * 0.7 + thread(s2) * 0.6;
+  float awake = 0.16 + g * 0.95 + near * 0.15;
+  col = mix(deep, plum, wy * 0.8);
+  col = mix(col, violet, clamp(veins * awake, 0.0, 1.0));
+  col += lilac * clamp(veins * g - 0.5, 0.0, 1.0) * 0.4;
 `,
   },
   {
-    id: 'aurora',
-    name: 'Aurora',
-    note: 'Big soft mesh-gradient clouds, violet into ember, drifting. No lines at all.',
+    id: 'mesh',
+    name: 'Shock mesh',
+    note: 'A faint violet grid, like a stretched net. Ripples bend the lines as they pass and the bent lines glow.',
     body: `
-  vec2 p = world * 0.0011;
-  float a = fbm(p + vec2(t * 0.02, t * 0.013));
-  float b = fbm(p * 1.3 + vec2(-t * 0.015, t * 0.021) + 7.3);
-  float c = fbm(p * 0.7 + vec2(a, b) * 1.5 + t * 0.01);
-  vec3 indigo = vec3(0.12, 0.08, 0.22);
-  vec3 violet = vec3(0.42, 0.25, 0.70);
-  vec3 ember = vec3(0.62, 0.28, 0.14);
-  col = wall * 0.7;
-  col = mix(col, indigo, smoothstep(0.25, 0.65, a));
-  col = mix(col, violet, smoothstep(0.42, 0.75, c) * 0.9);
-  col = mix(col, ember, smoothstep(0.5, 0.8, b) * 0.7);
-  col += vec3(0.5, 0.35, 0.9) * near * 0.12;
-  col += (hash(floor(screen) + fract(t) * 37.0) - 0.5) * 0.025;
+  col = mix(deep, plum, fbm(world * 0.0015 + t * 0.01) * 0.55);
+  float e = 3.0;
+  float h = wave(world, t);
+  float hx = wave(world + vec2(e, 0.0), t) - h;
+  float hy = wave(world + vec2(0.0, e), t) - h;
+  vec2 w2 = world + vec2(hx, hy) / e * 140.0;
+  float s = 40.0;
+  vec2 gd = abs(fract(w2 / s + 0.5) - 0.5) * s * z;
+  float px = min(gd.x, gd.y);
+  float energy = clamp(abs(h) * 1.4, 0.0, 1.0);
+  float line = 1.0 - smoothstep(0.0, 1.0 + energy * 1.2, px);
+  float fade = smoothstep(6.0, 14.0, s * z);
+  col = mix(col, mix(plum * 1.6, lilac, energy), line * fade * (0.4 + energy * 0.6));
+  col += violet * energy * 0.1;
 `,
   },
   {
-    id: 'phosphor',
-    name: 'Phosphor',
-    note: 'The CRT motif: scanlines, a slow rolling bar and violet phosphor bloom, brighter around the pointer.',
+    id: 'bloom',
+    name: 'Bloom',
+    note: 'Soft violet clouds that drift slowly; the pointer stirs them and leaves a glowing bloom with thin rings fanning out.',
     body: `
-  vec2 p = world * 0.003;
-  float glow = fbm(p + vec2(0.0, t * 0.05));
-  float scan = 0.82 + 0.18 * sin(screen.y * 3.14159 / 1.5);
-  float roll = smoothstep(0.0, 0.08, fract(screen.y / uCss.y * 0.6 - t * 0.07)) * (1.0 - smoothstep(0.08, 0.2, fract(screen.y / uCss.y * 0.6 - t * 0.07)));
-  vec3 phos = vec3(0.55, 0.40, 0.95);
-  col = vec3(0.07, 0.055, 0.075);
-  col += phos * (smoothstep(0.35, 0.8, glow) * 0.28 + near * 0.22 + roll * 0.05);
-  col *= scan;
-  col += (hash(floor(screen) + fract(t * 9.0) * 51.0) - 0.5) * 0.04;
-`,
-  },
-  {
-    id: 'urushi',
-    name: 'Urushi lacquer',
-    note: 'Deep red-black lacquer with a faint brushed surface; the pointer is a lamp and you see its glossy reflection.',
-    body: `
-  vec2 p = world * 0.006;
-  float e = 0.02;
-  float h0 = fbm(p * vec2(0.35, 2.2));
-  float hx = fbm((p + vec2(e, 0.0)) * vec2(0.35, 2.2));
-  float hy = fbm((p + vec2(0.0, e)) * vec2(0.35, 2.2));
-  vec3 n = normalize(vec3((h0 - hx) * 1.6, (h0 - hy) * 1.6, 1.0));
-  vec3 L = normalize(vec3(-ptr / 380.0, 1.0));
-  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-  float spec = pow(max(dot(n, H), 0.0), 60.0) * uPoint;
-  float sheen = pow(max(dot(n, H), 0.0), 8.0) * uPoint * exp(-dot(ptr, ptr) / (600.0 * 600.0));
-  vec3 lac = mix(vec3(0.09, 0.03, 0.03), vec3(0.17, 0.05, 0.04), h0);
-  col = lac + vec3(1.0, 0.72, 0.5) * (spec * 0.35 + sheen * 0.12);
-`,
-  },
-  {
-    id: 'hinoki',
-    name: 'Dark wood',
-    note: 'A walnut bento box: long grain and growth rings in world space, a soft sheen near the pointer.',
-    body: `
-  vec2 p = world * vec2(0.0016, 0.012);
-  float warp = fbm(p * vec2(1.0, 0.3)) * 2.6;
-  float rings = fract((p.y + warp) * 3.0);
-  float ringLine = smoothstep(0.0, 0.25, rings) * (1.0 - smoothstep(0.55, 1.0, rings));
-  float fibre = noise(world * vec2(0.02, 0.6)) * 0.5 + noise(world * vec2(0.05, 1.4)) * 0.5;
-  vec3 dark = vec3(0.11, 0.07, 0.05);
-  vec3 light = vec3(0.24, 0.15, 0.10);
-  col = mix(dark, light, ringLine * 0.75 + fibre * 0.25);
-  col += vec3(0.9, 0.6, 0.35) * near * 0.07;
-`,
-  },
-  {
-    id: 'caustics',
-    name: 'Caustics',
-    note: 'Light through moving water, in violet, as if the tray sat at the bottom of a shallow pool.',
-    body: `
-  vec2 p = world * 0.0045 - 250.0;
-  vec2 i = p;
-  float c = 1.0;
-  float inten = 0.005;
-  for (int n = 0; n < 5; n++) {
-    float tt = t * 0.18 * (1.0 - (3.5 / float(n + 1)));
-    i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
-    c += 1.0 / length(vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten)));
-  }
-  c /= 5.0;
-  c = 1.17 - pow(c, 1.4);
-  float k = clamp(pow(abs(c), 8.0), 0.0, 1.0);
-  col = mix(vec3(0.09, 0.07, 0.12), vec3(0.16, 0.12, 0.24), fbm(world * 0.002));
-  col += vec3(0.55, 0.42, 0.95) * clamp(k, 0.0, 1.0) * (0.35 + near * 0.4);
+  vec2 p = world * 0.0012;
+  float g = trail(world, t);
+  float h = wave(world, t);
+  float a = fbm(p + vec2(t * 0.018, t * 0.012) + h * 0.06);
+  float c = fbm(p * 0.8 + vec2(a, -a) * 1.4 + t * 0.01 + g * 0.3);
+  col = mix(deep, plum, smoothstep(0.25, 0.7, a));
+  col = mix(col, violet * 0.8, smoothstep(0.5, 0.82, c) * 0.7);
+  col = mix(col, violet, clamp(g * 0.55, 0.0, 1.0));
+  float ring = smoothstep(0.55, 0.95, h) ;
+  col += lilac * ring * 0.4;
+  col += (hash(floor(screen) + fract(t) * 37.0) - 0.5) * 0.02;
 `,
   },
 ];
 
-export const DEFAULT_STYLE = 'current';
+export const DEFAULT_STYLE = 'ripple';
 
 export function styleSource(id: string) {
   const style = FIELD_STYLES.find((s) => s.id === id) ?? FIELD_STYLES[0];
