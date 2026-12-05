@@ -381,18 +381,19 @@ export function DesktopCanvasView({
 
   const navigableLayouts = useMemo(() => navigable(displayLayouts), [displayLayouts]);
 
-  // Walls for the liquid under the tray: every card on the board except the ones the filter dims
-  // (and the search card and its docks), so it routes through the seams and opens into dimmed cards.
+  // Walls for the liquid under the tray: every card on the board, the search card where it's drawn
+  // included, except the ones the filter dims and the empty search docks, so it routes through the
+  // seams and opens into dimmed cards.
   const solids = useMemo(() => {
     const rects: Rect[] = [];
-    board.visible.forEach((layout, id) => {
-      if (id === SEARCH_CARD_ID || id.startsWith(SEARCH_DOCK_PREFIX)) return;
+    displayLayouts.forEach((layout, id) => {
+      if (id.startsWith(SEARCH_DOCK_PREFIX)) return;
       const data = board.cardDataMap.get(id);
       if (data && board.dimmed.has(data.id)) return;
       rects.push(layout);
     });
     return rects;
-  }, [board.visible, board.cardDataMap, board.dimmed]);
+  }, [displayLayouts, board.cardDataMap, board.dimmed]);
   const solidsRef = useRef<Rect[] | null>(solids);
   useEffect(() => {
     solidsRef.current = solids;
