@@ -32,9 +32,11 @@ const LEVELS = [
   { flow: 3, ink: 0.5, iterations: 10 },
 ];
 const MAX_DYE_TEXELS = 2_400_000;
-// Step down when the average frame takes longer than this (ms) over STEP_FRAMES moving frames.
+// Step down when the median frame takes longer than this (ms) over STEP_FRAMES moving frames. The
+// median, over about two seconds, so a burst of jank (a filter fading thirty cards, a big re-render)
+// isn't taken for a slow machine.
 const SLOW_FRAME_MS = 24;
-const STEP_FRAMES = 45;
+const STEP_FRAMES = 120;
 // The breathing base has features hundreds of pixels wide, so it's drawn at 1/8 resolution and stretched.
 const BASE_DIVISOR = 8;
 // After this long without a stroke the dye has faded to nothing, so the sim can sleep.
@@ -339,7 +341,9 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   let level = 0;
   let solidMap: Target, wallMap: Target, divergence: Target, curl: Target, baseMap: Target;
   let vel: Double, dye: Double, pressure: Double;
-  const build = (w: number, h: number) => {
+  // keep: carry the ink and its flow over into the new targets (a quality step), rather than starting afresh.
+  const build = (w: number, h: number, keep = false) => {
+    const old = keep ? { vel: vel.read, dye: dye.read, pressure: pressure.read, all: targets.splice(0) } : null;
     freeTargets();
     W = w;
     H = h;
@@ -356,6 +360,22 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     dye = double(Math.max(32, Math.round(w * k)), Math.max(32, Math.round(h * k)));
     pressure = double(sw, sh);
     wallsKey = '';
+    if (old) {
+      copy(old.vel, vel.read);
+      copy(old.dye, dye.read);
+      copy(old.pressure, pressure.read);
+      for (const t of old.all) {
+        gl.deleteTexture(t.tex);
+        gl.deleteFramebuffer(t.fbo);
+      }
+    }
+  };
+  // Resamples one field into another of any size (uv in, uv out).
+  const copy = (from: Target, to: Target) => {
+    bind(P.scale);
+    tex(P.scale, 'uSource', from);
+    gl.uniform1f(P.scale.u('uValue'), 1);
+    draw(to);
   };
 
   let unit = 0;
@@ -560,7 +580,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   let shownCam = '';
   let lastCam: Camera | null = null;
   // Frame times while the ink moves, for stepping the quality down.
-  const pace = { frames: 0, total: 0 };
+  const pace: number[] = [];
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const frame = (now: number) => {
@@ -615,18 +635,15 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     if (wasAwake && !awake) clear(vel.read, vel.write, dye.read, dye.write, pressure.read, pressure.write);
 
     if (awake) {
-      // A machine that can't keep up gets a cheaper level (this starts the ink afresh, once or twice).
-      if (wasAwake && frameMs > 0) {
-        pace.frames++;
-        pace.total += Math.min(frameMs, 100);
-      }
-      if (pace.frames >= STEP_FRAMES) {
-        if (pace.total / pace.frames > SLOW_FRAME_MS && level < LEVELS.length - 1) {
+      // A machine that can't keep up gets a cheaper level (at most twice); the ink carries over.
+      if (wasAwake && frameMs > 0) pace.push(frameMs);
+      if (pace.length >= STEP_FRAMES) {
+        pace.sort((a, b) => a - b);
+        if (pace[pace.length >> 1] > SLOW_FRAME_MS && level < LEVELS.length - 1) {
           level++;
-          build(w, h);
+          build(w, h, true);
         }
-        pace.frames = 0;
-        pace.total = 0;
+        pace.length = 0;
       }
       drawWalls(cam);
       step(dt, scale, shift, cam.zoom, stroke);
