@@ -15,6 +15,8 @@ import type { FieldParams } from './fieldStyles';
 
 export type SimKind = 'ink' | 'surface';
 
+const DEBUG_VIEWS = ['mask', 'dye', 'final'];
+
 const VERT = `#version 300 es
 in vec2 aPos;
 uniform vec2 uTexel;
@@ -175,18 +177,9 @@ void main() {
   float d = texture(uDye, vUv).r;
   float dx = texture(uDye, vR).r - texture(uDye, vL).r;
   float dy = texture(uDye, vT).r - texture(uDye, vB).r;
-  // In a seam (a wall within a few cells) the liquid is a thin line, so it glows harder than in an open pool.
-  // A channel has a wall on both sides (across, down, or either diagonal, which covers crossings).
-  // A pool beside a single wall isn't one, so it gets no bright band with square ends along that wall.
-  // Two distances, averaged, so a channel opening into a pool fades instead of stepping.
-  float seam = 0.0;
-  for (int k = 0; k < 2; k++) {
-    vec2 e = uTexel * (k == 0 ? 3.0 : 5.0);
-    float c = max(solid(vUv + vec2(e.x, 0.0)) * solid(vUv - vec2(e.x, 0.0)), solid(vUv + vec2(0.0, e.y)) * solid(vUv - vec2(0.0, e.y)));
-    c = max(c, max(solid(vUv + e) * solid(vUv - e), solid(vUv + vec2(e.x, -e.y)) * solid(vUv + vec2(-e.x, e.y))));
-    seam += c * 0.5;
-  }
-  float a = 1.0 - exp(-max(d, 0.0) * mix(1.0, 3.2, seam));
+  // One brightness rule everywhere: nothing here depends on where the walls are, so corners and
+  // crossings can't come out as squares. Strong enough that a thin seam of liquid still reads.
+  float a = 1.0 - exp(-max(d, 0.0) * 2.2);
   vec3 n = normalize(vec3(-dx * 6.0, -dy * 6.0, 1.0));
   float sheen = pow(max(dot(n, normalize(vec3(-0.35, 0.5, 1.0))), 0.0), 24.0);
   vec3 col = baseAt(worldAt(vUv));
@@ -194,7 +187,9 @@ void main() {
   col = mix(col, violet, smoothstep(0.25, 0.9, a) * 0.85);
   col += lilac * sheen * a * 0.35;
   o = vec4(col, 1.0);
-  if (uDebug > 0.5) o = vec4(solid(vUv), d, 0.0, 1.0);
+  // Debug views (?bgdebug=): 1 wall map, 2 liquid amount, 3 final colour.
+  if (uDebug > 0.5 && uDebug < 1.5) o = vec4(vec3(solid(vUv)), 1.0);
+  if (uDebug > 1.5 && uDebug < 2.5) o = vec4(vec3(clamp(d, 0.0, 1.0)), 1.0);
 }`;
 
 const SHOW_SURFACE = `${HEAD}${NOISE}
@@ -544,7 +539,7 @@ export function runFluid(
     gl.uniform1f(p.u('uZoom'), cam.zoom);
     gl.uniform1f(p.u('uTime'), now / 1000);
     gl.uniform1f(p.u('uAmbient'), prm.ambient);
-    gl.uniform1f(p.u('uDebug'), new URLSearchParams(window.location.search).has('bgmask') ? 1 : 0);
+    gl.uniform1f(p.u('uDebug'), DEBUG_VIEWS.indexOf(new URLSearchParams(window.location.search).get('bgdebug') ?? '') + 1);
     blit(null);
   };
 
@@ -555,7 +550,12 @@ export function runFluid(
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   // Test hook: ?bgdemo moves a fake pointer in loops and lifts the field above the cards.
   const demo = new URLSearchParams(window.location.search).has('bgdemo');
-  if (demo && new URLSearchParams(window.location.search).get('bgdemo')?.includes('nolift') !== true) {
+  // ?bgdebug=… lays the field over the cards at half opacity, to check it lines up with them.
+  if (new URLSearchParams(window.location.search).has('bgdebug')) {
+    canvas.style.position = 'fixed';
+    canvas.style.zIndex = '50';
+    canvas.style.opacity = '0.55';
+  } else if (demo && new URLSearchParams(window.location.search).get('bgdemo')?.includes('nolift') !== true) {
     canvas.style.position = 'fixed';
     canvas.style.zIndex = '50';
   }

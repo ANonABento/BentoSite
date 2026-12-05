@@ -166,6 +166,8 @@ export function BoardField({ cameraRef, solidsRef }: { cameraRef: RefObject<Came
     const canvas = canvasRef.current;
     if (!canvas) return;
     const sim = FIELD_STYLES.find((s) => s.id === style)?.sim;
+    if (sim) document.documentElement.dataset.bgSim = sim;
+    else delete document.documentElement.dataset.bgSim;
     if (sim) {
       const stop = runFluid(canvas, cameraRef, paramsRef, sim, solidsRef);
       if (stop) return stop;

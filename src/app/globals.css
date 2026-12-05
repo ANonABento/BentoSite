@@ -390,3 +390,9 @@ html.prologue-pending body::after {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
 }
+
+/* Experiment: with a liquid wall style on, a filtered-out card is only a faint ghost, so the liquid
+   that fills its space reads as open room rather than a dark box. */
+:root[data-bg-sim] .board-card-dimmed {
+  opacity: 0.08;
+}
