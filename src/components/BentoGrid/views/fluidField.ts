@@ -176,12 +176,17 @@ void main() {
   float dx = texture(uDye, vR).r - texture(uDye, vL).r;
   float dy = texture(uDye, vT).r - texture(uDye, vB).r;
   // In a seam (a wall within a few cells) the liquid is a thin line, so it glows harder than in an open pool.
-  // Eight directions, a little further out, so the middle of a crossing (further from every wall than
-  // a straight seam is) still counts as seam and doesn't drop to pool brightness.
-  vec2 e3 = uTexel * 4.0;
-  float seam = max(max(solid(vUv + vec2(e3.x, 0.0)), solid(vUv - vec2(e3.x, 0.0))), max(solid(vUv + vec2(0.0, e3.y)), solid(vUv - vec2(0.0, e3.y))));
-  seam = max(seam, max(max(solid(vUv + e3), solid(vUv - e3)), max(solid(vUv + vec2(e3.x, -e3.y)), solid(vUv + vec2(-e3.x, e3.y)))));
-  float a = 1.0 - exp(-max(d, 0.0) * mix(0.8, 3.6, seam));
+  // A channel has a wall on both sides (across, down, or either diagonal, which covers crossings).
+  // A pool beside a single wall isn't one, so it gets no bright band with square ends along that wall.
+  // Two distances, averaged, so a channel opening into a pool fades instead of stepping.
+  float seam = 0.0;
+  for (int k = 0; k < 2; k++) {
+    vec2 e = uTexel * (k == 0 ? 3.0 : 5.0);
+    float c = max(solid(vUv + vec2(e.x, 0.0)) * solid(vUv - vec2(e.x, 0.0)), solid(vUv + vec2(0.0, e.y)) * solid(vUv - vec2(0.0, e.y)));
+    c = max(c, max(solid(vUv + e) * solid(vUv - e), solid(vUv + vec2(e.x, -e.y)) * solid(vUv + vec2(-e.x, e.y))));
+    seam += c * 0.5;
+  }
+  float a = 1.0 - exp(-max(d, 0.0) * mix(1.0, 3.2, seam));
   vec3 n = normalize(vec3(-dx * 6.0, -dy * 6.0, 1.0));
   float sheen = pow(max(dot(n, normalize(vec3(-0.35, 0.5, 1.0))), 0.0), 24.0);
   vec3 col = baseAt(worldAt(vUv));
