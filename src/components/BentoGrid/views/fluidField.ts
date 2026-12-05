@@ -174,18 +174,30 @@ uniform sampler2D uDye;
 uniform vec2 uTexel;
 uniform float uDebug;
 void main() {
-  float d = texture(uDye, vUv).r;
-  float dx = texture(uDye, vR).r - texture(uDye, vL).r;
-  float dy = texture(uDye, vT).r - texture(uDye, vB).r;
-  // One brightness rule everywhere: nothing here depends on where the walls are, so corners and
-  // crossings can't come out as squares. Strong enough that a thin seam of liquid still reads.
-  float a = 1.0 - exp(-max(d, 0.0) * 2.2);
-  vec3 n = normalize(vec3(-dx * 6.0, -dy * 6.0, 1.0));
-  float sheen = pow(max(dot(n, normalize(vec3(-0.35, 0.5, 1.0))), 0.0), 24.0);
+  vec4 s = texture(uDye, vUv);
+  float d = max(s.r, 0.0);
+  // Each stroke carries a tint in g (scaled by its amount): leaning magenta or blue, so trails
+  // that swirl together marble instead of reading as one flat violet.
+  float tint = clamp(s.g / max(d, 0.02), -1.0, 1.0);
+  // A wide, soft average for a glow around the ink (no fine slopes, so no speckle).
+  vec2 e = uTexel * 7.0;
+  float halo = (texture(uDye, vUv + vec2(e.x, 0.0)).r + texture(uDye, vUv - vec2(e.x, 0.0)).r
+              + texture(uDye, vUv + vec2(0.0, e.y)).r + texture(uDye, vUv - vec2(0.0, e.y)).r
+              + texture(uDye, vUv + e).r + texture(uDye, vUv - e).r
+              + texture(uDye, vUv + vec2(e.x, -e.y)).r + texture(uDye, vUv + vec2(-e.x, e.y)).r) / 8.0;
+  // One brightness rule everywhere: nothing depends on where the walls are, so corners and
+  // crossings can't come out as squares.
+  float a = 1.0 - exp(-d * 2.2);
+  vec3 magenta = vec3(0.72, 0.32, 0.90);
+  vec3 blue = vec3(0.40, 0.44, 1.0);
+  vec3 indigo = vec3(0.17, 0.10, 0.38);
+  vec3 body = mix(violet, tint > 0.0 ? magenta : blue, smoothstep(0.1, 0.8, abs(tint)) * 0.85);
   vec3 col = baseAt(worldAt(vUv));
-  col = mix(col, plum * 1.5, smoothstep(0.0, 0.35, a));
-  col = mix(col, violet, smoothstep(0.25, 0.9, a) * 0.85);
-  col += lilac * sheen * a * 0.35;
+  col += body * (1.0 - exp(-max(halo, 0.0) * 1.4)) * 0.07;
+  // Thin wisps are deep indigo, the body is the stroke's colour, the densest cores glow lilac.
+  col = mix(col, mix(indigo, body * 0.8, smoothstep(0.1, 0.45, a)), smoothstep(0.02, 0.18, a));
+  col = mix(col, body, smoothstep(0.35, 0.75, a) * 0.9);
+  col = mix(col, lilac, smoothstep(0.88, 1.0, a) * 0.3);
   o = vec4(col, 1.0);
   // Debug views (?bgdebug=): 1 wall map, 2 liquid amount, 3 final colour.
   if (uDebug > 0.5 && uDebug < 1.5) o = vec4(vec3(solid(vUv)), 1.0);
@@ -477,7 +489,10 @@ export function runFluid(
       const k = (sw / W) / Math.max(dt, 1 / 120);
       const push = Math.min(160, moved * 6);
       splat(vel, pointer.x, pointer.y, [dx * k * 0.6, -dy * k * 0.6, 0, 0], radius, push);
-      splat(dye, pointer.x, pointer.y, [Math.min(0.35, 0.04 + moved * 0.004), 0, 0, 0], radius * 0.8);
+      // The tint drifts slowly between magenta and blue, so each stroke has its own colour.
+      const amount = Math.min(0.35, 0.04 + moved * 0.004);
+      const tint = Math.sin(performance.now() * 0.0006) * 0.9;
+      splat(dye, pointer.x, pointer.y, [amount, amount * tint, 0, 0], radius * 0.8);
     }
     if (new URLSearchParams(window.location.search).get('bgdemo')?.includes('flood')) splat(dye, W / 2, H / 2, [0.05, 0, 0, 0], W * 2);
     for (const c of pointer.clicks) {
@@ -486,7 +501,7 @@ export function runFluid(
         splat(vel, c.x, c.y, [Math.cos(a) * 260, Math.sin(a) * 260, 0, 0], radius * 0.6);
       }
       splat(vel, c.x, c.y, [0, 0, 0, 0], radius * 1.4, 500);
-      splat(dye, c.x, c.y, [1.6, 0, 0, 0], radius * 1.2);
+      splat(dye, c.x, c.y, [1.6, 1.6 * (Math.random() * 2 - 1), 0, 0], radius * 1.2);
     }
   };
 
