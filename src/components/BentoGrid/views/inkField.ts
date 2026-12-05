@@ -6,8 +6,10 @@ import type { Camera, Rect } from '../BentoGrid.types';
  * Purple ink under the tray, simulated on the GPU (WebGL2, stable fluids). The pointer stirs
  * dye into the board; it swirls (vorticity confinement) and fades. Cards are walls, so the ink
  * routes through the seams; cards the filter dims aren't walls, so it opens into their space.
- * The sim lives in screen space at half resolution, but every step reprojects it through the
- * camera's pan and zoom, so the ink stays put on the board. When nothing has stirred it for a
+ * The flow is solved at half resolution; the ink it carries is kept at full resolution and isn't
+ * clipped by the walls (the cards cover it), so a 6px seam gets smooth colour rather than three
+ * blocky cells. Every step reprojects both through the camera's pan and zoom, so the ink stays put
+ * on the board, and a pan stirs it like the pointer sweeping across the board. When nothing has stirred it for a
  * while it goes to sleep: the sim stops and only the base colour is drawn, at a low rate.
  */
 
@@ -22,8 +24,8 @@ const VEL_RATE = 1.6 - TEMPO * 1.2;
 const DYE_RATE = 0.45 + TEMPO * 0.9;
 const CURL = 6 + TEMPO * 26;
 const PRESSURE_ITERATIONS = 20;
-// Display only: how many cells the ink is carried into the walls (covers a card's rounded corner).
-const EXTEND_PASSES = 6;
+// The ink texture's cap, in texels (about a 2K screen at one texel per CSS pixel).
+const MAX_DYE_TEXELS = 2_400_000;
 // After this long without a stroke the dye has faded to nothing, so the sim can sleep.
 const SLEEP_AFTER_MS = 9000;
 // Asleep, the base colour only breathes, so a few frames a second is plenty.
@@ -82,13 +84,21 @@ void main() { o = vec4(solid(vL), solid(vR), solid(vT), solid(vB)); }`;
 
 const ADVECT = `${HEAD}
 uniform sampler2D uVelocity; uniform sampler2D uSource;
-uniform vec2 uVelTexel; uniform float uDt; uniform float uDecay; uniform float uScale; uniform vec2 uShift;
+uniform vec2 uVelTexel; uniform float uDt; uniform float uDecay; uniform float uScale; uniform vec2 uShift; uniform float uMasked;
 void main() {
   // Where this cell's board point was last frame (the camera may have moved), then back along the flow.
   vec2 p = 0.5 + (vUv - 0.5) * uScale + uShift;
-  vec2 c = p - uDt * texture(uVelocity, p).xy * uVelTexel;
+  vec2 v = texture(uVelocity, p).xy;
+  // The ink rides a slightly smoothed flow, so the flow's cell-to-cell checker (a seam is only a
+  // few cells wide) doesn't print into it.
+  if (uMasked < 0.5) {
+    vec2 h = uVelTexel * 0.5;
+    v = (texture(uVelocity, p + h).xy + texture(uVelocity, p - h).xy
+       + texture(uVelocity, p + vec2(h.x, -h.y)).xy + texture(uVelocity, p + vec2(-h.x, h.y)).xy) * 0.25;
+  }
+  vec2 c = p - uDt * v * uVelTexel;
   float inside = step(0.0, c.x) * step(c.x, 1.0) * step(0.0, c.y) * step(c.y, 1.0);
-  o = texture(uSource, c) * uDecay * inside * (1.0 - solid(vUv));
+  o = texture(uSource, c) * uDecay * inside * (1.0 - solid(vUv) * uMasked);
 }`;
 
 const DIVERGENCE = `${HEAD}${WALLS}
@@ -151,48 +161,29 @@ uniform sampler2D uSource; uniform float uValue;
 void main() { o = texture(uSource, vUv) * uValue; }`;
 
 const SPLAT = `${HEAD}
-uniform sampler2D uTarget; uniform vec2 uPoint; uniform vec4 uValue; uniform float uRadius; uniform float uAspect; uniform float uRadial;
+uniform sampler2D uTarget; uniform vec2 uPoint; uniform vec4 uValue; uniform float uRadius; uniform float uAspect; uniform float uRadial; uniform float uMasked;
 void main() {
   vec2 p = vUv - uPoint;
   p.x *= uAspect;
   // uRadial pushes outward from the point: the pointer pressing on a card squeezes the seams around it.
   vec4 add = uValue + vec4(normalize(p + 1e-6) * uRadial, 0.0, 0.0);
-  o = texture(uTarget, vUv) + exp(-dot(p, p) / uRadius) * add * (1.0 - solid(vUv));
-}`;
-
-// Display only: carry the ink a few cells into the walls, from the nearest open cells, so the colour
-// runs right up to each card's edge and into its rounded corners instead of fading to dark where the
-// square, half-resolution wall map begins. Alpha marks cells that have a value.
-const EXTEND = `${HEAD}
-uniform sampler2D uSrc; uniform float uFirst; uniform vec2 uTexel;
-vec4 S(vec2 uv) { vec4 v = texture(uSrc, uv); return vec4(v.rgb, uFirst > 0.5 ? 1.0 - solid(uv) : v.a); }
-void main() {
-  vec4 c = S(vUv);
-  if (c.a > 0.5) { o = vec4(c.rgb, 1.0); return; }
-  vec3 acc = vec3(0.0);
-  float w = 0.0;
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      if (i == 0 && j == 0) continue;
-      vec4 n = S(vUv + vec2(float(i), float(j)) * uTexel);
-      acc += n.rgb * n.a;
-      w += n.a;
-    }
-  }
-  o = w > 0.0 ? vec4(acc / w, 1.0) : vec4(0.0);
+  o = texture(uTarget, vUv) + exp(-dot(p, p) / uRadius) * add * (1.0 - solid(vUv) * uMasked);
 }`;
 
 const SHOW = `${HEAD}${BASE}
 uniform sampler2D uDye;
 uniform vec2 uTexel;
 void main() {
-  vec4 s = texture(uDye, vUv);
+  // A light blur (about two pixels) melts the half-resolution flow's blocks inside narrow seams.
+  vec2 q = uTexel * 1.3;
+  vec4 s = (texture(uDye, vUv) * 2.0 + texture(uDye, vUv + q) + texture(uDye, vUv - q)
+          + texture(uDye, vUv + vec2(q.x, -q.y)) + texture(uDye, vUv + vec2(-q.x, q.y))) / 6.0;
   float d = max(s.r, 0.0);
   // Each stroke carries a tint in g (scaled by its amount): leaning magenta or blue, so trails
   // that swirl together marble instead of reading as one flat violet.
   float tint = clamp(s.g / max(d, 0.02), -1.0, 1.0);
   // A wide, soft average for a glow around the ink (no fine slopes, so no speckle).
-  vec2 e = uTexel * 7.0;
+  vec2 e = uTexel * 14.0;
   float halo = (texture(uDye, vUv + vec2(e.x, 0.0)).r + texture(uDye, vUv - vec2(e.x, 0.0)).r
               + texture(uDye, vUv + vec2(0.0, e.y)).r + texture(uDye, vUv - vec2(0.0, e.y)).r
               + texture(uDye, vUv + e).r + texture(uDye, vUv - e).r
@@ -266,7 +257,6 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     gradient: program(GRADIENT),
     scale: program(SCALE),
     splat: program(SPLAT),
-    extend: program(EXTEND),
     show: program(SHOW),
   };
   const dispose = () => {
@@ -331,7 +321,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   let sw = 0;
   let sh = 0;
   let solidMap: Target, wallMap: Target, divergence: Target, curl: Target;
-  let ext: Double, vel: Double, dye: Double, pressure: Double;
+  let vel: Double, dye: Double, pressure: Double;
   const build = (w: number, h: number) => {
     freeTargets();
     W = w;
@@ -342,9 +332,9 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     wallMap = target(sw, sh);
     divergence = target(sw, sh);
     curl = target(sw, sh);
-    ext = double(sw, sh);
     vel = double(sw, sh);
-    dye = double(sw, sh);
+    const k = Math.min(1, Math.sqrt(MAX_DYE_TEXELS / (w * h)));
+    dye = double(Math.max(32, Math.round(w * k)), Math.max(32, Math.round(h * k)));
     pressure = double(sw, sh);
     wallsKey = '';
   };
@@ -423,6 +413,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     gl.uniform1f(p.u('uRadius'), (radiusPx / H) ** 2);
     gl.uniform1f(p.u('uAspect'), W / H);
     gl.uniform1f(p.u('uRadial'), radial);
+    gl.uniform1f(p.u('uMasked'), into === dye ? 0 : 1);
     draw(into.write);
     into.swap();
   };
@@ -437,13 +428,16 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     gl.uniform1f(p.u('uDecay'), 1 / (1 + rate * dt));
     gl.uniform1f(p.u('uScale'), scale);
     gl.uniform2f(p.u('uShift'), shift[0], shift[1]);
+    // The flow stops at the walls; the ink isn't clipped (the cards cover it), so its edges stay smooth.
+    gl.uniform1f(p.u('uMasked'), field === dye ? 0 : 1);
     draw(field.write);
     field.swap();
   };
 
   const pointer = { x: 0, y: 0, lx: 0, ly: 0, inside: false, seen: false, clicks: [] as { x: number; y: number }[] };
 
-  const step = (dt: number, scale: number, shift: [number, number], zoom: number) => {
+  // stroke: how far the pointer moved over the board this frame, in screen px.
+  const step = (dt: number, scale: number, shift: [number, number], zoom: number, stroke: [number, number]) => {
     // curl → vorticity → divergence → pressure → subtract → advect
     bind(P.curl);
     tex(P.curl, 'uVelocity', vel.read);
@@ -485,8 +479,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     // Wide enough to reach the seams around the card under the pointer: the stroke pushes that
     // ink along and outward.
     const radius = (70 + REACH * 110) * Math.min(1.4, Math.max(0.6, zoom));
-    const dx = pointer.x - pointer.lx;
-    const dy = pointer.y - pointer.ly;
+    const [dx, dy] = stroke;
     const moved = Math.hypot(dx, dy);
     if (pointer.inside && moved > 0.5) {
       const k = sw / W / Math.max(dt, 1 / 120);
@@ -507,20 +500,11 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     }
   };
 
-  const show = (cam: Camera, now: number, awake: boolean) => {
-    let src = dye.read;
-    // Asleep the dye is empty, so there is nothing to carry into the walls.
-    for (let i = 0; awake && i < EXTEND_PASSES; i++) {
-      bind(P.extend);
-      tex(P.extend, 'uSrc', src);
-      gl.uniform1f(P.extend.u('uFirst'), i === 0 ? 1 : 0);
-      draw(ext.write);
-      ext.swap();
-      src = ext.read;
-    }
+  const show = (cam: Camera, now: number) => {
     const p = P.show;
     bind(p);
-    tex(p, 'uDye', src);
+    gl.uniform2f(p.u('uTexel'), 1 / dye.read.w, 1 / dye.read.h);
+    tex(p, 'uDye', dye.read);
     gl.uniform2f(p.u('uCss'), W, H);
     gl.uniform2f(p.u('uCam'), cam.x, cam.y);
     gl.uniform1f(p.u('uZoom'), cam.zoom);
@@ -568,21 +552,30 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     // Where each cell's board point was last frame, in uv: the sim follows the camera.
     let scale = 1;
     let shift: [number, number] = [0, 0];
+    // The stroke: the pointer's move over the board, so a scroll or pinch under a still pointer
+    // sweeps it across the ink too. A drag carries the board with the pointer, so there the move
+    // on screen counts instead (whichever is longer).
+    let stroke: [number, number] = [pointer.x - pointer.lx, pointer.y - pointer.ly];
     if (lastCam) {
       const z0 = lastCam.zoom;
-      scale = z0 / cam.zoom;
+      const z1 = cam.zoom;
+      scale = z0 / z1;
       shift = [((lastCam.x - cam.x) * z0) / W, (-(lastCam.y - cam.y) * z0) / H];
+      const bx = ((pointer.x - W / 2) / z1 - cam.x - ((pointer.lx - W / 2) / z0 - lastCam.x)) * z1;
+      const by = ((pointer.y - H / 2) / z1 - cam.y - ((pointer.ly - H / 2) / z0 - lastCam.y)) * z1;
+      if (Math.hypot(bx, by) > Math.hypot(stroke[0], stroke[1])) stroke = [bx, by];
     }
     lastCam = { x: cam.x, y: cam.y, zoom: cam.zoom };
+    if (!pointer.inside || !pointer.seen) stroke = [0, 0];
 
-    if (!reduced.matches && (pointer.clicks.length || (pointer.inside && (pointer.x !== pointer.lx || pointer.y !== pointer.ly)))) stirredAt = now;
+    if (!reduced.matches && (pointer.clicks.length || Math.hypot(stroke[0], stroke[1]) > 0.5)) stirredAt = now;
     const wasAwake = awake;
     awake = !reduced.matches && now - stirredAt < SLEEP_AFTER_MS;
     if (wasAwake && !awake) clear(vel.read, vel.write, dye.read, dye.write, pressure.read, pressure.write);
 
     if (awake) {
       drawWalls(cam);
-      step(dt, scale, shift, cam.zoom);
+      step(dt, scale, shift, cam.zoom, stroke);
     }
     pointer.lx = pointer.x;
     pointer.ly = pointer.y;
@@ -592,7 +585,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     const camKey = `${cam.x},${cam.y},${cam.zoom}`;
     const breathe = !reduced.matches && now - shownAt >= SLEEP_FRAME_MS;
     if (awake || resized || camKey !== shownCam || breathe) {
-      show(cam, reduced.matches ? 8000 : now, awake);
+      show(cam, reduced.matches ? 8000 : now);
       shownAt = now;
       shownCam = camKey;
     }
