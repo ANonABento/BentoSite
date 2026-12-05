@@ -148,7 +148,7 @@ export const FIELD_STYLES: FieldStyle[] = [
     id: 'ink',
     name: 'Ink',
     sim: 'ink',
-    note: 'Cards are walls: moving floods the seams around the pointer and the liquid runs out through the channels, then drains. Dimmed cards open up into pools. Click for a burst.',
+    note: 'A real fluid sim. Cards are walls, so the pointer pushes purple ink along the seams around it; dimmed cards open up and it swirls into them. Click for a burst.',
     body: '',
   },
   {

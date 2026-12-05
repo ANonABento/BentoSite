@@ -145,27 +145,8 @@ void main() {
   o = vec4(next * open, s.x * open, 0.0, 1.0);
 }`;
 
-// The flood. A fill level that spreads one cell per pass to every open neighbour, losing a
-// little per cell, so the seams around the pointer fill to the brim at once and the liquid
-// runs out along connected channels (round corners, never through a card) until it thins out.
-// The first pass of a frame also follows the camera and drains the level.
-const FILL = `${HEAD}
-uniform sampler2D uFill; uniform vec2 uTexel; uniform float uDecay; uniform float uDrain; uniform float uScale; uniform vec2 uShift;
-float at(vec2 uv) { return texture(uFill, uv).r; }
-void main() {
-  vec2 p = 0.5 + (vUv - 0.5) * uScale + uShift;
-  vec2 tx = vec2(uTexel.x, 0.0);
-  vec2 ty = vec2(0.0, uTexel.y);
-  float m = at(p);
-  m = max(m, max(max(at(p - tx), at(p + tx)), max(at(p - ty), at(p + ty))) - uDecay);
-  m = max(m, max(max(at(p - tx - ty), at(p + tx - ty)), max(at(p - tx + ty), at(p + tx + ty))) - uDecay * 1.414);
-  float inside = step(0.0, p.x) * step(p.x, 1.0) * step(0.0, p.y) * step(p.y, 1.0);
-  o = vec4(clamp(m - uDrain, 0.0, 1.0) * inside * (1.0 - solid(vUv)), 0.0, 0.0, 1.0);
-}`;
-
 const SHOW_INK = `${HEAD}${NOISE}
 uniform sampler2D uDye;
-uniform sampler2D uFill;
 uniform vec2 uTexel;
 void main() {
   float d = texture(uDye, vUv).r;
@@ -181,15 +162,6 @@ void main() {
   col = mix(col, plum * 1.5, smoothstep(0.0, 0.35, a));
   col = mix(col, violet, smoothstep(0.25, 0.9, a) * 0.85);
   col += lilac * sheen * a * 0.35;
-  // The flood on top: a full, unbroken body in the seams, softer in open pools, with a bright
-  // meniscus at its leading edge and a slow shimmer running through it.
-  float f = texture(uFill, vUv).r;
-  vec2 w = worldAt(vUv);
-  float body = smoothstep(0.0, 0.22, f) * mix(0.4, 1.0, seam);
-  float shimmer = 0.88 + 0.12 * sin(w.x * 0.05 + w.y * 0.035 - uTime * 3.0 + fbm(w * 0.01) * 4.0);
-  col = mix(col, violet * shimmer, body * 0.9);
-  col += lilac * (smoothstep(0.0, 0.06, f) - smoothstep(0.06, 0.2, f)) * 0.45 * mix(0.4, 1.0, seam);
-  col = mix(col, lilac, smoothstep(0.75, 1.0, f) * 0.25 * seam);
   o = vec4(col, 1.0);
 }`;
 
@@ -269,7 +241,6 @@ export function runFluid(
     splat: program(SPLAT),
     wave: program(WAVE),
     showInk: program(SHOW_INK),
-    fill: program(FILL),
     showSurface: program(SHOW_SURFACE),
   };
   if (programs.some((p) => !gl.getProgramParameter(p, gl.LINK_STATUS))) return null;
@@ -372,7 +343,7 @@ export function runFluid(
   // Sim state, rebuilt when the canvas changes size.
   let W = 0;
   let H = 0;
-  let vel: Double, dye: Double, fill: Double, pressure: Double, divergence: Target, curl: Target, state: Double, solidMap: Target;
+  let vel: Double, dye: Double, pressure: Double, divergence: Target, curl: Target, state: Double, solidMap: Target;
   const build = (w: number, h: number) => {
     freeTargets();
     W = w;
@@ -387,7 +358,6 @@ export function runFluid(
       divergence = target(sw, sh);
       curl = target(sw, sh);
       dye = double(sw, sh);
-      fill = double(sw, sh);
     } else {
       state = double(sw, sh);
     }
@@ -480,24 +450,6 @@ export function runFluid(
       splat(vel, pointer.x, pointer.y, [dx * k * 0.6, -dy * k * 0.6, 0, 0], radius, push);
       splat(dye, pointer.x, pointer.y, [Math.min(0.35, 0.04 + moved * 0.004), 0, 0, 0], radius * 0.8);
     }
-    // Flood: top up the open cells around the pointer, then spread it through the channels.
-    if (pointer.inside && pointer.seen && moved > 0.5) {
-      splat(fill, pointer.x, pointer.y, [Math.min(1, 0.35 + moved * 0.04), 0, 0, 0], radius * 0.9);
-    }
-    for (const c of pointer.clicks) splat(fill, c.x, c.y, [1, 0, 0, 0], radius * 1.6);
-    const cellPx = W / sw;
-    const reachCells = ((230 + prm.reach * 230) * zoom) / cellPx;
-    const passes = Math.round(10 + tempo * 10);
-    for (let i = 0; i < passes; i++) {
-      bind(P.fill, sw, sh);
-      bindTex(P.fill, 'uFill', fill.read);
-      gl.uniform1f(P.fill.u('uDecay'), 1 / Math.max(8, reachCells));
-      gl.uniform1f(P.fill.u('uDrain'), i === 0 ? (0.5 + tempo * 1.1) * dt : 0);
-      gl.uniform1f(P.fill.u('uScale'), i === 0 ? scale : 1);
-      gl.uniform2f(P.fill.u('uShift'), i === 0 ? shift[0] : 0, i === 0 ? shift[1] : 0);
-      blit(fill.write);
-      fill.swap();
-    }
     for (const c of pointer.clicks) {
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
@@ -543,7 +495,6 @@ export function runFluid(
     const src = kind === 'surface' ? state.read : dye.read;
     bind(p, src.w, src.h);
     bindTex(p, kind === 'surface' ? 'uState' : 'uDye', src);
-    if (kind === 'ink') bindTex(p, 'uFill', fill.read);
     gl.uniform2f(p.u('uCss'), W, H);
     gl.uniform2f(p.u('uCam'), cam.x, cam.y);
     gl.uniform1f(p.u('uZoom'), cam.zoom);
