@@ -106,7 +106,7 @@ export const POSTLUDE = `
 }
 `;
 
-export type FieldStyle = { id: string; name: string; note: string; body: string; sim?: 'ink' | 'goo' | 'surface' };
+export type FieldStyle = { id: string; name: string; note: string; body: string; sim?: 'ink' | 'surface' };
 
 export const FIELD_STYLES: FieldStyle[] = [
   {
@@ -148,26 +148,19 @@ export const FIELD_STYLES: FieldStyle[] = [
     id: 'ink',
     name: 'Ink',
     sim: 'ink',
-    note: 'A real fluid sim: the pointer stirs purple dye into the board; it swirls, curls and slowly fades. Click for a burst.',
-    body: '',
-  },
-  {
-    id: 'goo',
-    name: 'Goo',
-    sim: 'goo',
-    note: 'The ink, made thick: glossy purple goo the pointer drags out; blobs ooze, merge and shrink back into droplets. Click for a splat.',
+    note: 'A real fluid sim. Cards are walls, so the pointer pushes purple ink along the seams around it; dimmed cards open up and it swirls into them. Click for a burst.',
     body: '',
   },
   {
     id: 'surface',
     name: 'Surface',
     sim: 'surface',
-    note: 'A simulated water surface: the pointer drags a wake, waves spread, bounce and interfere, and the light catches them. Click to drop a stone.',
+    note: 'A simulated water surface. Cards are walls, so waves run and bounce along the seams; dimmed cards open into pools. Click to drop a stone.',
     body: '',
   },
 ];
 
-export const DEFAULT_STYLE = 'goo';
+export const DEFAULT_STYLE = 'ink';
 
 export type FieldParams = { tempo: number; reach: number; ambient: number };
 export const DEFAULT_PARAMS: FieldParams = { tempo: 0.5, reach: 0.5, ambient: 0.4 };

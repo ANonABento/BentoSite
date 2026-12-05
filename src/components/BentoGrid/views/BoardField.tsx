@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { runFluid } from './fluidField';
 import { DEFAULT_PARAMS, DEFAULT_STYLE, DROPS, FIELD_STYLES, styleSource, type FieldParams } from './fieldStyles';
-import type { Camera } from '../BentoGrid.types';
+import type { Camera, Rect } from '../BentoGrid.types';
 
 /*
  * The lacquer under the tray. Cards cover it; only the walls between them
@@ -123,7 +123,7 @@ function StylePicker({
   );
 }
 
-export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
+export function BoardField({ cameraRef, solidsRef }: { cameraRef: RefObject<Camera>; solidsRef?: RefObject<Rect[] | null> }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [style, setStyle] = useState(DEFAULT_STYLE);
   const [mounted, setMounted] = useState(false);
@@ -167,7 +167,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
     if (!canvas) return;
     const sim = FIELD_STYLES.find((s) => s.id === style)?.sim;
     if (sim) {
-      const stop = runFluid(canvas, cameraRef, paramsRef, sim);
+      const stop = runFluid(canvas, cameraRef, paramsRef, sim, solidsRef);
       if (stop) return stop;
     }
     const gl = canvas.getContext('webgl', {
@@ -377,7 +377,7 @@ export function BoardField({ cameraRef }: { cameraRef: RefObject<Camera> }) {
       gl.deleteShader(fs);
       gl.deleteBuffer(buffer);
     };
-  }, [cameraRef, style]);
+  }, [cameraRef, style, solidsRef]);
 
   return (
     <>

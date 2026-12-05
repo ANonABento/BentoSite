@@ -1,20 +1,19 @@
 import type { RefObject } from 'react';
-import type { Camera } from '../BentoGrid.types';
+import { GRID } from '../BentoGrid.constants';
+import type { Camera, Rect } from '../BentoGrid.types';
 import type { FieldParams } from './fieldStyles';
 
 /*
  * Experiment: real liquid under the tray, simulated on the GPU (WebGL2).
  *  - ink: stable fluids. The pointer stirs purple dye into the board; it swirls,
  *    curls (vorticity confinement) and fades.
- *  - goo: the ink sim made thick (viscous, little swirl) and drawn with a hard,
- *    glossy edge, so it oozes and merges like blobs of liquid.
  *  - surface: a height-field water surface. The pointer drags a wake; waves
  *    spread, bounce and interfere, and the light catches their slopes.
  * The sim lives in screen space, but every step reprojects it through the
  * camera's pan and zoom, so the liquid stays put on the board as it moves.
  */
 
-export type SimKind = 'ink' | 'goo' | 'surface';
+export type SimKind = 'ink' | 'surface';
 
 const VERT = `#version 300 es
 in vec2 aPos;
@@ -34,6 +33,8 @@ precision highp float;
 precision highp sampler2D;
 in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB;
 out vec4 o;
+uniform sampler2D uSolid;
+float solid(vec2 uv) { return step(0.5, texture(uSolid, uv).r); }
 `;
 
 const NOISE = `
@@ -62,14 +63,15 @@ void main() {
   vec2 p = 0.5 + (vUv - 0.5) * uScale + uShift;
   vec2 c = p - uDt * texture(uVelocity, p).xy * uVelTexel;
   float inside = step(0.0, c.x) * step(c.x, 1.0) * step(0.0, c.y) * step(c.y, 1.0);
-  o = texture(uSource, c) * uDecay * inside;
+  o = texture(uSource, c) * uDecay * inside * (1.0 - solid(vUv));
 }`;
 
 const DIVERGENCE = `${HEAD}
 uniform sampler2D uVelocity;
 void main() {
-  float L = texture(uVelocity, vL).x; float R = texture(uVelocity, vR).x;
-  float T = texture(uVelocity, vT).y; float B = texture(uVelocity, vB).y;
+  // A card is a wall: no flow through it.
+  float L = texture(uVelocity, vL).x * (1.0 - solid(vL)); float R = texture(uVelocity, vR).x * (1.0 - solid(vR));
+  float T = texture(uVelocity, vT).y * (1.0 - solid(vT)); float B = texture(uVelocity, vB).y * (1.0 - solid(vB));
   o = vec4(0.5 * (R - L + T - B), 0.0, 0.0, 1.0);
 }`;
 
@@ -89,7 +91,8 @@ void main() {
   float C = texture(uCurl, vUv).x;
   vec2 f = 0.5 * vec2(abs(T) - abs(B), abs(R) - abs(L));
   f /= length(f) + 0.0001;
-  f *= uCurlAmt * C;
+  float wall = max(max(solid(vL), solid(vR)), max(solid(vT), solid(vB)));
+  f *= uCurlAmt * C * (1.0 - wall);
   f.y *= -1.0;
   vec2 v = texture(uVelocity, vUv).xy + f * uDt;
   o = vec4(clamp(v, -1000.0, 1000.0), 0.0, 1.0);
@@ -98,8 +101,9 @@ void main() {
 const PRESSURE = `${HEAD}
 uniform sampler2D uPressure; uniform sampler2D uDivergence;
 void main() {
-  float L = texture(uPressure, vL).x; float R = texture(uPressure, vR).x;
-  float T = texture(uPressure, vT).x; float B = texture(uPressure, vB).x;
+  float C = texture(uPressure, vUv).x;
+  float L = mix(texture(uPressure, vL).x, C, solid(vL)); float R = mix(texture(uPressure, vR).x, C, solid(vR));
+  float T = mix(texture(uPressure, vT).x, C, solid(vT)); float B = mix(texture(uPressure, vB).x, C, solid(vB));
   float d = texture(uDivergence, vUv).x;
   o = vec4((L + R + B + T - d) * 0.25, 0.0, 0.0, 1.0);
 }`;
@@ -107,9 +111,10 @@ void main() {
 const GRADIENT = `${HEAD}
 uniform sampler2D uPressure; uniform sampler2D uVelocity;
 void main() {
-  float L = texture(uPressure, vL).x; float R = texture(uPressure, vR).x;
-  float T = texture(uPressure, vT).x; float B = texture(uPressure, vB).x;
-  vec2 v = texture(uVelocity, vUv).xy - vec2(R - L, T - B);
+  float C = texture(uPressure, vUv).x;
+  float L = mix(texture(uPressure, vL).x, C, solid(vL)); float R = mix(texture(uPressure, vR).x, C, solid(vR));
+  float T = mix(texture(uPressure, vT).x, C, solid(vT)); float B = mix(texture(uPressure, vB).x, C, solid(vB));
+  vec2 v = (texture(uVelocity, vUv).xy - vec2(R - L, T - B)) * (1.0 - solid(vUv));
   o = vec4(v, 0.0, 1.0);
 }`;
 
@@ -118,11 +123,13 @@ uniform sampler2D uSource; uniform float uValue;
 void main() { o = texture(uSource, vUv) * uValue; }`;
 
 const SPLAT = `${HEAD}
-uniform sampler2D uTarget; uniform vec2 uPoint; uniform vec4 uValue; uniform float uRadius; uniform float uAspect;
+uniform sampler2D uTarget; uniform vec2 uPoint; uniform vec4 uValue; uniform float uRadius; uniform float uAspect; uniform float uRadial;
 void main() {
   vec2 p = vUv - uPoint;
   p.x *= uAspect;
-  o = texture(uTarget, vUv) + exp(-dot(p, p) / uRadius) * uValue;
+  // uRadial pushes outward from the point: the pointer pressing on a card squeezes the seams around it.
+  vec4 add = uValue + vec4(normalize(p + 1e-6) * uRadial, 0.0, 0.0);
+  o = texture(uTarget, vUv) + exp(-dot(p, p) / uRadius) * add * (1.0 - solid(vUv));
 }`;
 
 const WAVE = `${HEAD}
@@ -134,46 +141,27 @@ void main() {
           + texture(uState, p - vec2(0.0, uTexelS.y)).x + texture(uState, p + vec2(0.0, uTexelS.y)).x;
   float next = (n * 0.5 - s.y) * uDamp;
   float inside = step(0.0, p.x) * step(p.x, 1.0) * step(0.0, p.y) * step(p.y, 1.0);
-  o = vec4(next * inside, s.x * inside, 0.0, 1.0);
+  float open = inside * (1.0 - solid(vUv));
+  o = vec4(next * open, s.x * open, 0.0, 1.0);
 }`;
 
 const SHOW_INK = `${HEAD}${NOISE}
 uniform sampler2D uDye;
+uniform vec2 uTexel;
 void main() {
   float d = texture(uDye, vUv).r;
   float dx = texture(uDye, vR).r - texture(uDye, vL).r;
   float dy = texture(uDye, vT).r - texture(uDye, vB).r;
-  float a = 1.0 - exp(-max(d, 0.0) * 1.1);
+  // In a seam (a wall within a few cells) the liquid is a thin line, so it glows harder than in an open pool.
+  vec2 e3 = uTexel * 3.0;
+  float seam = max(max(solid(vUv + vec2(e3.x, 0.0)), solid(vUv - vec2(e3.x, 0.0))), max(solid(vUv + vec2(0.0, e3.y)), solid(vUv - vec2(0.0, e3.y))));
+  float a = 1.0 - exp(-max(d, 0.0) * mix(0.8, 3.6, seam));
   vec3 n = normalize(vec3(-dx * 6.0, -dy * 6.0, 1.0));
   float sheen = pow(max(dot(n, normalize(vec3(-0.35, 0.5, 1.0))), 0.0), 24.0);
   vec3 col = baseAt(worldAt(vUv));
   col = mix(col, plum * 1.5, smoothstep(0.0, 0.35, a));
   col = mix(col, violet, smoothstep(0.25, 0.9, a) * 0.85);
   col += lilac * sheen * a * 0.35;
-  o = vec4(col, 1.0);
-}`;
-
-const SHOW_GOO = `${HEAD}${NOISE}
-uniform sampler2D uDye;
-uniform vec2 uTexel;
-void main() {
-  vec2 e = uTexel * 2.0;
-  float d = texture(uDye, vUv).r;
-  float dx = texture(uDye, vUv + vec2(e.x, 0.0)).r - texture(uDye, vUv - vec2(e.x, 0.0)).r;
-  float dy = texture(uDye, vUv + vec2(0.0, e.y)).r - texture(uDye, vUv - vec2(0.0, e.y)).r;
-  // A hard edge at a threshold: surface tension. Steep slopes near it dome the blob.
-  float m = smoothstep(0.27, 0.33, d);
-  vec3 n = normalize(vec3(-dx * 4.5, -dy * 4.5, 1.0));
-  vec3 L = normalize(vec3(-0.4, 0.6, 1.0));
-  float diff = max(dot(n, L), 0.0);
-  float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 48.0);
-  float rim = pow(1.0 - n.z, 2.0);
-  vec3 goo = mix(plum * 1.35, violet, clamp(d * 0.9, 0.0, 1.0)) * (0.55 + 0.45 * diff);
-  goo += lilac * spec * 0.85 + violet * rim * 0.35;
-  vec3 col = baseAt(worldAt(vUv));
-  // A soft contact shadow just outside the edge.
-  col *= 1.0 - smoothstep(0.1, 0.28, d) * (1.0 - m) * 0.4;
-  col = mix(col, goo, m);
   o = vec4(col, 1.0);
 }`;
 
@@ -203,6 +191,7 @@ export function runFluid(
   cameraRef: RefObject<Camera>,
   paramsRef: RefObject<FieldParams>,
   kind: SimKind,
+  solidsRef?: RefObject<Rect[] | null>,
 ): (() => void) | null {
   const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
   if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
@@ -252,7 +241,6 @@ export function runFluid(
     splat: program(SPLAT),
     wave: program(WAVE),
     showInk: program(SHOW_INK),
-    showGoo: program(SHOW_GOO),
     showSurface: program(SHOW_SURFACE),
   };
   if (programs.some((p) => !gl.getProgramParameter(p, gl.LINK_STATUS))) return null;
@@ -306,6 +294,40 @@ export function runFluid(
     gl.useProgram(p.prog);
     gl.uniform2f(p.u('uTexel'), 1 / texelW, 1 / texelH);
     unit = 0;
+    bindTex(p, 'uSolid', solidMap);
+  };
+
+  // The cards that are walls this frame, drawn into solidMap with scissored clears. Each is
+  // pulled in so the seam between two cards stays at least ~2.5 cells open at any zoom.
+  const drawSolids = (cam: Camera) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, solidMap.fbo);
+    gl.viewport(0, 0, solidMap.w, solidMap.h);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const rects = solidsRef?.current;
+    if (!rects?.length) return;
+    const k = solidMap.w / W;
+    const z = cam.zoom;
+    const gapCells = GRID.GAP * z * k;
+    const inset = Math.max(0.5, (2.5 - gapCells) / 2);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.clearColor(1, 0, 0, 1);
+    const demoDim = new URLSearchParams(window.location.search).get('bgdemo') === 'dim';
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (demoDim && i % 3 === 0) continue;
+      const x0 = ((r.x + cam.x) * z + W / 2) * k + inset;
+      const y0 = ((r.y + cam.y) * z + H / 2) * k + inset;
+      const x1 = x0 + r.width * z * k - inset * 2;
+      const y1 = y0 + r.height * z * k - inset * 2;
+      if (x1 < 0 || y1 < 0 || x0 > solidMap.w || y0 > solidMap.h || x1 <= x0 || y1 <= y0) continue;
+      const sx = Math.round(x0);
+      const sy = Math.round(solidMap.h - y1);
+      gl.scissor(sx, sy, Math.max(1, Math.round(x1) - sx), Math.max(1, Math.round(solidMap.h - y0) - sy));
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 1);
   };
   const blit = (to: Target | null) => {
     if (to) {
@@ -321,25 +343,27 @@ export function runFluid(
   // Sim state, rebuilt when the canvas changes size.
   let W = 0;
   let H = 0;
-  let vel: Double, dye: Double, pressure: Double, divergence: Target, curl: Target, state: Double;
+  let vel: Double, dye: Double, pressure: Double, divergence: Target, curl: Target, state: Double, solidMap: Target;
   const build = (w: number, h: number) => {
     freeTargets();
     W = w;
     H = h;
-    if (kind !== 'surface') {
-      const sw = Math.max(32, Math.round(w / 8));
-      const sh = Math.max(32, Math.round(h / 8));
+    // Half resolution, so a 6px seam between cards is a channel a few cells wide.
+    const sw = Math.max(32, Math.round(w / 2));
+    const sh = Math.max(32, Math.round(h / 2));
+    solidMap = target(sw, sh);
+    if (kind === 'ink') {
       vel = double(sw, sh);
       pressure = double(sw, sh);
       divergence = target(sw, sh);
       curl = target(sw, sh);
-      dye = double(Math.round(w / 2), Math.round(h / 2));
+      dye = double(sw, sh);
     } else {
-      state = double(Math.max(32, Math.round(w / 3)), Math.max(32, Math.round(h / 3)));
+      state = double(sw, sh);
     }
   };
 
-  const splat = (into: Double, x: number, y: number, value: [number, number, number, number], radiusPx: number) => {
+  const splat = (into: Double, x: number, y: number, value: [number, number, number, number], radiusPx: number, radial = 0) => {
     const p = P.splat;
     bind(p, into.read.w, into.read.h);
     bindTex(p, 'uTarget', into.read);
@@ -347,6 +371,7 @@ export function runFluid(
     gl.uniform4f(p.u('uValue'), ...value);
     gl.uniform1f(p.u('uRadius'), (radiusPx / H) ** 2);
     gl.uniform1f(p.u('uAspect'), W / H);
+    gl.uniform1f(p.u('uRadial'), radial);
     blit(into.write);
     into.swap();
   };
@@ -365,8 +390,7 @@ export function runFluid(
     bind(P.vorticity, sw, sh);
     bindTex(P.vorticity, 'uVelocity', vel.read);
     bindTex(P.vorticity, 'uCurl', curl);
-    const goo = kind === 'goo';
-    gl.uniform1f(P.vorticity.u('uCurlAmt'), goo ? 1 + tempo * 4 : 6 + tempo * 26);
+    gl.uniform1f(P.vorticity.u('uCurlAmt'), 6 + tempo * 26);
     gl.uniform1f(P.vorticity.u('uDt'), dt);
     blit(vel.write);
     vel.swap();
@@ -378,7 +402,7 @@ export function runFluid(
     gl.uniform1f(P.scale.u('uValue'), 0.8);
     blit(pressure.write);
     pressure.swap();
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 26; i++) {
       bind(P.pressure, sw, sh);
       bindTex(P.pressure, 'uPressure', pressure.read);
       bindTex(P.pressure, 'uDivergence', divergence);
@@ -391,9 +415,8 @@ export function runFluid(
     blit(vel.write);
     vel.swap();
     // Ink is viscous (velocity dies quickly, dye lingers); mercury keeps its momentum and clears faster.
-    // Goo is thicker still: its motion dies fast and it fades slowly, shrinking back into droplets.
-    const velRate = goo ? 3.2 - tempo * 1.8 : 1.6 - tempo * 1.2;
-    const dyeRate = goo ? 0.3 + tempo * 0.5 : 0.45 + tempo * 0.9;
+    const velRate = 1.6 - tempo * 1.2;
+    const dyeRate = 0.45 + tempo * 0.9;
     bind(P.advect, sw, sh);
     bindTex(P.advect, 'uVelocity', vel.read);
     bindTex(P.advect, 'uSource', vel.read);
@@ -415,22 +438,25 @@ export function runFluid(
     blit(dye.write);
     dye.swap();
 
-    const radius = (40 + prm.reach * 70) * Math.min(1.4, Math.max(0.6, zoom));
+    // Wide enough to reach the seams around the card under the pointer: the stroke pushes
+    // that liquid along and outward, and lights it.
+    const radius = (70 + prm.reach * 110) * Math.min(1.4, Math.max(0.6, zoom));
     const dx = pointer.x - pointer.lx;
     const dy = pointer.y - pointer.ly;
     const moved = Math.hypot(dx, dy);
     if (pointer.inside && pointer.seen && moved > 0.5) {
       const k = (sw / W) / Math.max(dt, 1 / 120);
-      splat(vel, pointer.x, pointer.y, [dx * k * 0.6, -dy * k * 0.6, 0, 0], radius * 0.8);
-      if (goo) splat(dye, pointer.x, pointer.y, [Math.min(0.7, 0.3 + moved * 0.008), 0, 0, 0], radius * 0.45);
-      else splat(dye, pointer.x, pointer.y, [Math.min(0.4, 0.05 + moved * 0.005), 0, 0, 0], radius * 0.55);
+      const push = Math.min(160, moved * 6);
+      splat(vel, pointer.x, pointer.y, [dx * k * 0.6, -dy * k * 0.6, 0, 0], radius, push);
+      splat(dye, pointer.x, pointer.y, [Math.min(0.35, 0.04 + moved * 0.004), 0, 0, 0], radius * 0.8);
     }
     for (const c of pointer.clicks) {
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         splat(vel, c.x, c.y, [Math.cos(a) * 260, Math.sin(a) * 260, 0, 0], radius * 0.6);
       }
-      splat(dye, c.x, c.y, [1.6, 0, 0, 0], radius);
+      splat(vel, c.x, c.y, [0, 0, 0, 0], radius * 1.4, 500);
+      splat(dye, c.x, c.y, [1.6, 0, 0, 0], radius * 1.2);
     }
   };
 
@@ -439,7 +465,7 @@ export function runFluid(
     const sh = state.read.h;
     const steps = 1 + Math.round(prm.tempo * 3);
     const damp = 0.962 + prm.reach * 0.024;
-    const radius = (8 + prm.reach * 10) * Math.min(1.4, Math.max(0.6, zoom));
+    const radius = (8 + prm.reach * 10) * Math.min(1.4, Math.max(0.6, zoom)) * (solidsRef?.current?.length ? 3 : 1);
     const dx = pointer.x - pointer.lx;
     const dy = pointer.y - pointer.ly;
     const moved = Math.hypot(dx, dy);
@@ -465,7 +491,7 @@ export function runFluid(
   };
 
   const show = (cam: Camera, now: number, prm: FieldParams) => {
-    const p = kind === 'ink' ? P.showInk : kind === 'goo' ? P.showGoo : P.showSurface;
+    const p = kind === 'ink' ? P.showInk : P.showSurface;
     const src = kind === 'surface' ? state.read : dye.read;
     bind(p, src.w, src.h);
     bindTex(p, kind === 'surface' ? 'uState' : 'uDye', src);
@@ -530,6 +556,7 @@ export function runFluid(
         }
       }
       const prm = paramsRef.current ?? { tempo: 0.5, reach: 0.5, ambient: 0.4 };
+      drawSolids(cam);
       if (reduced.matches) {
         pointer.clicks.length = 0;
       } else if (kind !== 'surface') {
