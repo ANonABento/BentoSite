@@ -106,7 +106,7 @@ export const POSTLUDE = `
 }
 `;
 
-export type FieldStyle = { id: string; name: string; note: string; body: string; sim?: 'ink' | 'surface' };
+export type FieldStyle = { id: string; name: string; note: string; body: string; sim?: 'ink' | 'goo' | 'surface' };
 
 export const FIELD_STYLES: FieldStyle[] = [
   {
@@ -152,6 +152,13 @@ export const FIELD_STYLES: FieldStyle[] = [
     body: '',
   },
   {
+    id: 'goo',
+    name: 'Goo',
+    sim: 'goo',
+    note: 'The ink, made thick: glossy purple goo the pointer drags out; blobs ooze, merge and shrink back into droplets. Click for a splat.',
+    body: '',
+  },
+  {
     id: 'surface',
     name: 'Surface',
     sim: 'surface',
@@ -160,7 +167,7 @@ export const FIELD_STYLES: FieldStyle[] = [
   },
 ];
 
-export const DEFAULT_STYLE = 'ink';
+export const DEFAULT_STYLE = 'goo';
 
 export type FieldParams = { tempo: number; reach: number; ambient: number };
 export const DEFAULT_PARAMS: FieldParams = { tempo: 0.5, reach: 0.5, ambient: 0.4 };

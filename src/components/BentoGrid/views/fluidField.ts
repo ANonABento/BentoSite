@@ -6,13 +6,15 @@ import type { FieldParams } from './fieldStyles';
  * Experiment: real liquid under the tray, simulated on the GPU (WebGL2).
  *  - ink: stable fluids. The pointer stirs purple dye into the board; it swirls,
  *    curls (vorticity confinement) and fades.
+ *  - goo: the ink sim made thick (viscous, little swirl) and drawn with a hard,
+ *    glossy edge, so it oozes and merges like blobs of liquid.
  *  - surface: a height-field water surface. The pointer drags a wake; waves
  *    spread, bounce and interfere, and the light catches their slopes.
  * The sim lives in screen space, but every step reprojects it through the
  * camera's pan and zoom, so the liquid stays put on the board as it moves.
  */
 
-export type SimKind = 'ink' | 'surface';
+export type SimKind = 'ink' | 'goo' | 'surface';
 
 const VERT = `#version 300 es
 in vec2 aPos;
@@ -151,6 +153,30 @@ void main() {
   o = vec4(col, 1.0);
 }`;
 
+const SHOW_GOO = `${HEAD}${NOISE}
+uniform sampler2D uDye;
+uniform vec2 uTexel;
+void main() {
+  vec2 e = uTexel * 2.0;
+  float d = texture(uDye, vUv).r;
+  float dx = texture(uDye, vUv + vec2(e.x, 0.0)).r - texture(uDye, vUv - vec2(e.x, 0.0)).r;
+  float dy = texture(uDye, vUv + vec2(0.0, e.y)).r - texture(uDye, vUv - vec2(0.0, e.y)).r;
+  // A hard edge at a threshold: surface tension. Steep slopes near it dome the blob.
+  float m = smoothstep(0.27, 0.33, d);
+  vec3 n = normalize(vec3(-dx * 4.5, -dy * 4.5, 1.0));
+  vec3 L = normalize(vec3(-0.4, 0.6, 1.0));
+  float diff = max(dot(n, L), 0.0);
+  float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 48.0);
+  float rim = pow(1.0 - n.z, 2.0);
+  vec3 goo = mix(plum * 1.35, violet, clamp(d * 0.9, 0.0, 1.0)) * (0.55 + 0.45 * diff);
+  goo += lilac * spec * 0.85 + violet * rim * 0.35;
+  vec3 col = baseAt(worldAt(vUv));
+  // A soft contact shadow just outside the edge.
+  col *= 1.0 - smoothstep(0.1, 0.28, d) * (1.0 - m) * 0.4;
+  col = mix(col, goo, m);
+  o = vec4(col, 1.0);
+}`;
+
 const SHOW_SURFACE = `${HEAD}${NOISE}
 uniform sampler2D uState;
 void main() {
@@ -226,6 +252,7 @@ export function runFluid(
     splat: program(SPLAT),
     wave: program(WAVE),
     showInk: program(SHOW_INK),
+    showGoo: program(SHOW_GOO),
     showSurface: program(SHOW_SURFACE),
   };
   if (programs.some((p) => !gl.getProgramParameter(p, gl.LINK_STATUS))) return null;
@@ -299,7 +326,7 @@ export function runFluid(
     freeTargets();
     W = w;
     H = h;
-    if (kind === 'ink') {
+    if (kind !== 'surface') {
       const sw = Math.max(32, Math.round(w / 8));
       const sh = Math.max(32, Math.round(h / 8));
       vel = double(sw, sh);
@@ -338,7 +365,8 @@ export function runFluid(
     bind(P.vorticity, sw, sh);
     bindTex(P.vorticity, 'uVelocity', vel.read);
     bindTex(P.vorticity, 'uCurl', curl);
-    gl.uniform1f(P.vorticity.u('uCurlAmt'), 6 + tempo * 26);
+    const goo = kind === 'goo';
+    gl.uniform1f(P.vorticity.u('uCurlAmt'), goo ? 1 + tempo * 4 : 6 + tempo * 26);
     gl.uniform1f(P.vorticity.u('uDt'), dt);
     blit(vel.write);
     vel.swap();
@@ -363,8 +391,9 @@ export function runFluid(
     blit(vel.write);
     vel.swap();
     // Ink is viscous (velocity dies quickly, dye lingers); mercury keeps its momentum and clears faster.
-    const velRate = 1.6 - tempo * 1.2;
-    const dyeRate = 0.45 + tempo * 0.9;
+    // Goo is thicker still: its motion dies fast and it fades slowly, shrinking back into droplets.
+    const velRate = goo ? 3.2 - tempo * 1.8 : 1.6 - tempo * 1.2;
+    const dyeRate = goo ? 0.3 + tempo * 0.5 : 0.45 + tempo * 0.9;
     bind(P.advect, sw, sh);
     bindTex(P.advect, 'uVelocity', vel.read);
     bindTex(P.advect, 'uSource', vel.read);
@@ -393,7 +422,8 @@ export function runFluid(
     if (pointer.inside && pointer.seen && moved > 0.5) {
       const k = (sw / W) / Math.max(dt, 1 / 120);
       splat(vel, pointer.x, pointer.y, [dx * k * 0.6, -dy * k * 0.6, 0, 0], radius * 0.8);
-      splat(dye, pointer.x, pointer.y, [Math.min(0.4, 0.05 + moved * 0.005), 0, 0, 0], radius * 0.55);
+      if (goo) splat(dye, pointer.x, pointer.y, [Math.min(0.7, 0.3 + moved * 0.008), 0, 0, 0], radius * 0.45);
+      else splat(dye, pointer.x, pointer.y, [Math.min(0.4, 0.05 + moved * 0.005), 0, 0, 0], radius * 0.55);
     }
     for (const c of pointer.clicks) {
       for (let i = 0; i < 6; i++) {
@@ -435,10 +465,10 @@ export function runFluid(
   };
 
   const show = (cam: Camera, now: number, prm: FieldParams) => {
-    const p = kind === 'ink' ? P.showInk : P.showSurface;
-    const src = kind === 'ink' ? dye.read : state.read;
+    const p = kind === 'ink' ? P.showInk : kind === 'goo' ? P.showGoo : P.showSurface;
+    const src = kind === 'surface' ? state.read : dye.read;
     bind(p, src.w, src.h);
-    bindTex(p, kind === 'ink' ? 'uDye' : 'uState', src);
+    bindTex(p, kind === 'surface' ? 'uState' : 'uDye', src);
     gl.uniform2f(p.u('uCss'), W, H);
     gl.uniform2f(p.u('uCam'), cam.x, cam.y);
     gl.uniform1f(p.u('uZoom'), cam.zoom);
@@ -502,7 +532,7 @@ export function runFluid(
       const prm = paramsRef.current ?? { tempo: 0.5, reach: 0.5, ambient: 0.4 };
       if (reduced.matches) {
         pointer.clicks.length = 0;
-      } else if (kind === 'ink') {
+      } else if (kind !== 'surface') {
         stepInk(dt, scale, shift, prm, cam.zoom);
       } else {
         stepSurface(scale, shift, prm, cam.zoom);
