@@ -75,30 +75,74 @@ export function formatDate(date: string): string {
   return new Date(Number(year), Number(month) - 1).toLocaleString('en-US', { month: 'short', year: 'numeric' });
 }
 
-type Job = (typeof portfolio.experience)[number] & { details?: string; site?: string; images?: string[] };
+export type Job = (typeof portfolio.experience)[number] & {
+  details?: string;
+  site?: string;
+  note?: string;
+  images?: string[];
+  viewfinder?: ViewfinderItem[];
+};
 
-/** Each job (with details) as a board card: it opens in the viewfinder like a project. */
+const JOB_PREFIX = 'job-';
+const PORTFOLIO_PATH = path.join(process.cwd(), 'src/content/portfolio.json');
+
+/** Board-card id for an experience, e.g. `job-rlwrld`. */
+export function jobCardId(experienceId: string): string {
+  return `${JOB_PREFIX}${experienceId}`;
+}
+
+/** The experience id behind a `job-…` card, or null. */
+export function experienceIdOf(cardId: string): string | null {
+  return cardId.startsWith(JOB_PREFIX) ? cardId.slice(JOB_PREFIX.length) : null;
+}
+
+/** Experience entries, read from disk so a /studio save shows on the next load. */
+export function getExperience(): Job[] {
+  const data = JSON.parse(fs.readFileSync(PORTFOLIO_PATH, 'utf8')) as { experience: Job[] };
+  return data.experience;
+}
+
+/** One experience as a project, so the board and /studio can treat it as a card. */
+export function jobProject(job: Job): Project {
+  const images = job.images ?? [];
+  const fromViewfinder = job.viewfinder?.find((item) => item.kind === 'image')?.src;
+  return {
+    id: jobCardId(job.id),
+    name: job.company,
+    shortDescription: `${job.role}. ${job.summary}`,
+    description: job.details ?? job.description,
+    category: 'Experience',
+    context: `${job.role}, ${job.location.split(',')[0]}`,
+    status: 'Completed',
+    technologies: job.technologies,
+    links: { site: job.site },
+    media: { featuredImage: images[0] ?? fromViewfinder, images, viewfinder: job.viewfinder },
+    dateCompleted: job.period.slice(-4),
+    period: job.period,
+  };
+}
+
+/** Every experience as a card (`job-<id>`). Its intro row opens it; /studio can add its photos. */
 export function getJobs(): Project[] {
-  return (portfolio.experience as Job[]).flatMap((e) => {
-    if (!e.details) return [];
-    const images = e.images ?? [];
-    return [
-      {
-        id: `job-${e.id}`,
-        name: e.company,
-        shortDescription: `${e.role}. ${e.summary}`,
-        description: e.details,
-        category: 'Experience',
-        context: `${e.role}, ${e.location.split(',')[0]}`,
-        status: 'Completed' as const,
-        technologies: e.technologies,
-        links: { site: e.site },
-        media: { featuredImage: images[0], images },
-        dateCompleted: e.period.slice(-4),
-        period: e.period,
-      },
-    ];
-  });
+  return getExperience().map(jobProject);
+}
+
+export function getJob(cardId: string): Job | undefined {
+  const id = experienceIdOf(cardId);
+  if (!id) return undefined;
+  return getExperience().find((job) => job.id === id);
+}
+
+/** Rewrites one experience in portfolio.json. Dev-only callers; returns false if the id is unknown. */
+export function updateJob(cardId: string, mutate: (job: Job) => void): boolean {
+  const id = experienceIdOf(cardId);
+  if (!id) return false;
+  const data = JSON.parse(fs.readFileSync(PORTFOLIO_PATH, 'utf8')) as { experience: Job[] };
+  const job = data.experience.find((entry) => entry.id === id);
+  if (!job) return false;
+  mutate(job);
+  fs.writeFileSync(PORTFOLIO_PATH, JSON.stringify(data, null, 2) + '\n');
+  return true;
 }
 
 export const profile = portfolio.personal;

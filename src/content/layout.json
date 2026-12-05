@@ -1,6 +1,7 @@
 {
-  "cols": 22,
+  "cols": 18,
   "rows": 9,
+  "shift": 9,
   "cards": [
     {
       "id": "one-handed-keyboard",

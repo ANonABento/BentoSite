@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { getProjects } from '@/lib/content';
+import { getJobs, getProjects } from '@/lib/content';
 import { getLayout, infoContent, introProfile, projectCard, viewfinderItems, viewfinderProject } from '@/lib/board';
 import { Studio } from './Studio';
 
@@ -24,7 +24,8 @@ function filesFor(id: string): string[] {
 export default function StudioPage() {
   if (process.env.NODE_ENV !== 'development') notFound();
 
-  const all = getProjects();
+  // Experiences are cards too (`job-<id>`), so their photos are edited here.
+  const all = [...getProjects(), ...getJobs()];
   const projects = all.map((p) => projectCard(p));
   const files = Object.fromEntries(all.map((p) => [p.id, filesFor(p.id)]));
   const details = Object.fromEntries(all.map((p) => [p.id, viewfinderProject(p)]));

@@ -9,7 +9,8 @@
     "university": "University of Waterloo",
     "degree": "BASc in Computer Engineering",
     "workAuth": "U.S. & Canadian citizen",
-    "gradYear": "2029"
+    "gradYear": "2029",
+    "photo": "/portrait.jpg"
   },
   "featured": [
     "robotic-arm-puppeteer",

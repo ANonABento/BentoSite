@@ -7,6 +7,7 @@ import {
   canvasToScreen,
   countContentCards,
   filterCards,
+  toolFilters,
   fitZoom,
   getCameraTransform,
   screenToCanvas,
@@ -720,7 +721,7 @@ function FullSearchContent({ searchTerm, category, categories, onSearchChange, o
   };
 
   return (
-    <div className="flex h-full min-w-0 flex-col gap-3 p-4">
+    <div className="flex h-full min-w-0 flex-col gap-2 p-3">
       <div className="flex items-center gap-2">
         <label
           {...stopGesture}
@@ -759,25 +760,39 @@ function FullSearchContent({ searchTerm, category, categories, onSearchChange, o
         )}
       </div>
 
-      {/* Categories wrap rather than scroll, so every one is visible. */}
-      <div className="flex flex-wrap gap-1.5" style={detail}>
-        <button
-          onClick={() => onCategoryChange(null)}
-          className="px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition-colors font-medium"
-          style={chipStyle(category === null)}
-        >
-          All ({allCount})
-        </button>
-        {categories.map((cat) => (
+      {/* Categories and tools wrap rather than scroll, so every one is visible. */}
+      <div className="flex flex-col gap-1.5" style={detail}>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Categories">
           <button
-            key={cat}
-            onClick={() => onCategoryChange(cat === category ? null : cat)}
-            className="px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition-colors font-medium"
-            style={chipStyle(category === cat)}
+            onClick={() => onCategoryChange(null)}
+            className="px-2 py-0.5 text-[11px] rounded-full whitespace-nowrap transition-colors font-medium"
+            style={chipStyle(category === null)}
           >
-            {cat}
+            All ({allCount})
           </button>
-        ))}
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => onCategoryChange(cat === category ? null : cat)}
+              className="px-2 py-0.5 text-[11px] rounded-full whitespace-nowrap transition-colors font-medium"
+              style={chipStyle(category === cat)}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-nowrap gap-1 overflow-x-auto scrollbar-hide" role="group" aria-label="Tools" data-wheel-scroll>
+          {toolFilters.map((tool) => (
+            <button
+              key={tool.label}
+              onClick={() => onCategoryChange(tool.label === category ? null : tool.label)}
+              className="px-1.5 py-0.5 text-[11px] rounded-full whitespace-nowrap transition-colors font-medium"
+              style={chipStyle(category === tool.label)}
+            >
+              {tool.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="mt-auto flex items-center justify-between gap-2 text-[11px]" style={{ ...detail, opacity: 'calc(var(--search-detail, 1) * 0.7)' }}>

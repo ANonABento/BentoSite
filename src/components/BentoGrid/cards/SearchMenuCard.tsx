@@ -11,6 +11,7 @@
 import { ArrowLeftIcon, ChevronDownIcon, CloseIcon, SearchIcon } from '@/components/ui/Icons';
 import type { CardPosition, Position, ThemeConfig, SearchCardEdge } from '../BentoGrid.types';
 import { SEARCH_CARD_ID } from '../BentoGrid.constants';
+import { toolFilters } from '../core/cardPoolFilter';
 import { BaseCard } from './BaseCard';
 import { startsOnInteractiveControl } from '../core/gestureTargets';
 
@@ -126,11 +127,13 @@ function CompactBarContent({
   searchTerm,
   onSearchChange,
   onBack,
+  onToggleExpanded,
   breadcrumb,
 }: {
   searchTerm: string;
   onSearchChange: (term: string) => void;
   onBack?: () => void;
+  onToggleExpanded: () => void;
   breadcrumb?: string;
 }) {
   return (
@@ -168,6 +171,13 @@ function CompactBarContent({
           </button>
         )}
       </label>
+      <button
+        onClick={onToggleExpanded}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-white/10"
+        aria-label="Show filters"
+      >
+        <ChevronDownIcon className="h-4 w-4" />
+      </button>
     </div>
   );
 }
@@ -287,6 +297,19 @@ function FullContent({
             </CategoryFilterButton>
           ))}
         </div>
+        <div className="mt-1.5 flex gap-1.5 overflow-x-auto scrollbar-hide px-1 -mx-1 pb-1" role="group" aria-label="Tools">
+          {toolFilters.map((tool) => (
+            <CategoryFilterButton
+              key={tool.label}
+              active={category === tool.label}
+              accentColor={theme.accent.primary}
+              interactive={detailsInteractive}
+              onClick={() => onCategoryChange(tool.label === category ? null : tool.label)}
+            >
+              {tool.label}
+            </CategoryFilterButton>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -364,6 +387,7 @@ export function SearchMenuCard({
           searchTerm={searchTerm}
           onSearchChange={onSearchChange}
           onBack={onBack}
+          onToggleExpanded={onToggleExpanded}
           breadcrumb={breadcrumb}
         />
       ) : (

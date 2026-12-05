@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { getProject } from '@/lib/content';
+import { getJob, getProject } from '@/lib/content';
 
 /** Images for cards and galleries, plus what the viewfinder can show: models, PDFs and video files. */
 const ALLOWED = /\.(png|jpe?g|webp|avif|gif|stl|glb|gltf|pdf|mp4|webm|mov)$/i;
@@ -13,7 +13,8 @@ export async function POST(request: Request) {
   const form = await request.formData();
   const id = String(form.get('project') ?? '');
   const file = form.get('file');
-  if (!getProject(id)) return NextResponse.json({ error: `no project "${id}"` }, { status: 400 });
+  const job = getJob(id);
+  if (!getProject(id) && !job) return NextResponse.json({ error: `no project "${id}"` }, { status: 400 });
   if (!(file instanceof File) || !ALLOWED.test(file.name)) {
     return NextResponse.json({ error: 'expected an image, a model (stl, glb, gltf), a pdf or a video (mp4, webm, mov)' }, { status: 400 });
   }

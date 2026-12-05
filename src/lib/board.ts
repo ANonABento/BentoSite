@@ -3,8 +3,7 @@ import path from 'node:path';
 import type { BoardLayout, InfoContent, IntroProfile, LayoutCard, ProjectCardData } from '@/components/BentoGrid';
 import { readingOrder, sizeOf } from '@/components/BentoGrid';
 import type { ViewfinderItem, ViewfinderProject } from '@/components/Viewfinder/types';
-import portfolio from '@/content/portfolio.json';
-import { RESUME_URL, experience, formatDate, getFeatured, getJobs, getProjects, profile, skills, type Project } from './content';
+import { RESUME_URL, formatDate, getExperience, getFeatured, getJobs, getProjects, profile, type Project } from './content';
 
 export const LAYOUT_PATH = path.join(process.cwd(), 'src/content/layout.json');
 
@@ -35,9 +34,9 @@ export function projectCard(p: Project, placed?: LayoutCard): ProjectCardData {
   };
 }
 
-/** Projects on the board, in reading order so the mobile list follows the layout. */
+/** Projects and experiences on the board, in reading order so the mobile list follows the layout. */
 export function boardProjects(layout: BoardLayout): ProjectCardData[] {
-  const byId = new Map(getProjects().map((p) => [p.id, p]));
+  const byId = new Map([...getProjects(), ...getJobs()].map((p) => [p.id, p]));
   return readingOrder(layout.cards).flatMap((placed) => {
     const p = byId.get(placed.id);
     return p ? [projectCard(p, placed)] : [];
@@ -50,16 +49,11 @@ export function introProfile(): IntroProfile {
     title: profile.title,
     pitch: 'I build robots and the software that runs them, from PCBs and printed joints up to ROS 2, teleop and on-device AI.',
     facts: [profile.location, `UWaterloo CE '${profile.gradYear.slice(2)}`, profile.workAuth],
-    // Awards a recruiter should see without opening a card, best first.
-    highlights: getProjects()
-      .filter((p) => p.award && portfolio.highlights.includes(p.id))
-      .sort((a, b) => portfolio.highlights.indexOf(a.id) - portfolio.highlights.indexOf(b.id))
-      .map((p) => ({ id: p.id, label: p.awardShort ?? p.award! })),
-    skills: [...skills.robotics, ...skills.ai].slice(0, 10),
+    photo: profile.photo,
     // The card has room for the recent roles; the full history is on the résumé.
-    jobs: experience.slice(0, 4).map((e) => ({
-      // Jobs with details have a card of their own; the row opens it.
-      cardId: 'details' in e ? `job-${e.id}` : undefined,
+    // Every role is a card (`job-<id>`), so its row opens it and /studio can add photos.
+    jobs: getExperience().slice(0, 4).map((e) => ({
+      cardId: `job-${e.id}`,
       role: e.role,
       company: e.company,
       note: 'note' in e ? e.note : undefined,

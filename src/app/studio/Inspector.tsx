@@ -25,13 +25,25 @@ import { KIND_LABELS, type ViewfinderItem } from '@/components/Viewfinder/types'
 import type { ViewfinderEdit } from './Studio';
 import { ViewfinderEditor, kindOf } from './ViewfinderEditor';
 
+export interface ExperienceRow {
+  id: string;
+  title: string;
+  role: string;
+  thumbnail?: string;
+  placed: boolean;
+  /** Shown on the intro card itself (the four most recent). */
+  onIntro: boolean;
+}
+
 interface InspectorProps {
   layout: BoardLayout;
   card: LayoutCard | null;
   project: ProjectCardData | null;
-  unplaced: { id: string; title: string; thumbnail?: string }[];
+  experiences: ExperienceRow[];
+  unplaced: { id: string; title: string; thumbnail?: string; note?: string }[];
   holes: number;
   onClose: () => void;
+  onSelect: (id: string) => void;
   onResize: (id: string, w: number, h: number) => void;
   onLook: (id: string, look: CardLook | undefined, key?: string) => void;
   onUnplace: (id: string) => void;
@@ -47,14 +59,14 @@ interface InspectorProps {
 export function Inspector(props: InspectorProps) {
   return (
     <aside className="w-[360px] shrink-0 overflow-y-auto border-l border-wall bg-cell">
-      {props.card ? <CardPanel {...props} card={props.card} /> : <BoardPanel {...props} />}
+      {props.card ? <CardPanel {...props} card={props.card} /> : props.project ? <LoosePanel {...props} project={props.project} /> : <BoardPanel {...props} />}
     </aside>
   );
 }
 
 // ---------------------------------------------------------------------------
 
-function BoardPanel({ layout, unplaced, holes, onPlace, onResizeTile }: InspectorProps) {
+function BoardPanel({ layout, unplaced, holes, onPlace, onSelect, onResizeTile }: InspectorProps) {
   const min = minTileSize(layout);
   const shift = layout.shift ?? 0;
   return (
@@ -73,25 +85,19 @@ function BoardPanel({ layout, unplaced, holes, onPlace, onResizeTile }: Inspecto
         <p className="text-xs text-ash">{holes ? <span className="text-orange">{holes} empty cells (hatched).</span> : 'No empty cells.'}</p>
       </Section>
 
-      <Section title={`Unplaced (${unplaced.length})`}>
-        {unplaced.length === 0 ? (
-          <p className="text-xs text-ash">Everything is on the board.</p>
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {unplaced.map((item) => (
-              <li key={item.id} className="flex items-center gap-3 rounded-lg bg-cell-raised p-1.5 pr-2">
-                <div className="relative h-10 w-14 shrink-0 overflow-hidden rounded-md bg-lacquer">
-                  {item.thumbnail ? <Image src={item.thumbnail} alt="" fill sizes="56px" className="object-cover" /> : null}
-                </div>
-                <span className="min-w-0 flex-1 truncate text-sm">{item.title}</span>
-                <button className="rounded-md px-2 py-1 text-xs text-orange hover:bg-lacquer" onClick={() => onPlace(item.id)}>
-                  Place
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+      <TrayList
+        title="Experience"
+        hint="Each role is its own card. Open it to add photos. Place puts it on the board."
+        items={unplaced.filter((item) => item.id.startsWith('job-'))}
+        onPlace={onPlace}
+        onSelect={onSelect}
+      />
+      <TrayList
+        title={`Unplaced (${unplaced.filter((item) => !item.id.startsWith('job-')).length})`}
+        items={unplaced.filter((item) => !item.id.startsWith('job-'))}
+        onPlace={onPlace}
+        onSelect={onSelect}
+      />
 
       <Section title="Keys">
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-ash">
@@ -113,9 +119,11 @@ function BoardPanel({ layout, unplaced, holes, onPlace, onResizeTile }: Inspecto
 function CardPanel({
   card,
   project,
+  experiences,
   files,
   viewfinder,
   onClose,
+  onSelect,
   onResize,
   onLook,
   onUnplace,
@@ -156,6 +164,12 @@ function CardPanel({
           </div>
         )}
       </Section>
+
+      {card.id === 'intro' && (
+        <Section title="Experience" hint="Each role is its own card. Add photos on it; the four most recent stay listed here.">
+          <ExperienceList rows={experiences} onSelect={onSelect} />
+        </Section>
+      )}
 
       {project && (
         <Section title="Card" hint="How it looks on the board.">
@@ -257,6 +271,149 @@ function CardPanel({
   );
 }
 
+/** An experience (or any card) that isn't on the board yet: photos and viewfinder, then Place. */
+function LoosePanel({
+  project,
+  files,
+  viewfinder,
+  onClose,
+  onSelect,
+  onPlace,
+  onUpload,
+  onViewfinder,
+  onPreview,
+}: InspectorProps & { project: ProjectCardData }) {
+  const items = viewfinder?.items ?? [];
+  return (
+    <div className="flex flex-col gap-7 p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-lg font-semibold tracking-tight">{project.title}</h2>
+          <p className="font-crt text-lg leading-none text-ash">{project.category ?? 'Not on the board'}</p>
+        </div>
+        <button className="rounded-md px-2 py-1 text-sm text-ash hover:bg-cell-raised hover:text-rice" onClick={onClose} aria-label="Deselect">
+          ✕
+        </button>
+      </div>
+
+      <p className="text-xs leading-relaxed text-ash">
+        {project.id.startsWith('job-')
+          ? 'Photos here show when this opens from the intro. Place it if it should also be a tile on the board.'
+          : 'This card is off the board. Add its files here, or place it.'}
+      </p>
+
+      {viewfinder && (
+        <>
+          <Section title="Files" hint="Upload a photo and it joins the gallery. Save to keep it.">
+            <FileShelf
+              files={files}
+              defaultThumbnail={project.thumbnail}
+              thumbnail={project.thumbnail}
+              viewfinder={items}
+              onViewfinder={(src) => {
+                const at = items.findIndex((item) => item.src === src);
+                onViewfinder(project.id, at >= 0 ? items.filter((_, i) => i !== at) : [...items, { kind: kindOf(src), src }]);
+              }}
+              onUpload={(list) => onUpload(project.id, list)}
+            />
+          </Section>
+          <Section title="Viewfinder" hint="What opens from its row on the intro.">
+            <ViewfinderEditor edit={viewfinder} onChange={(next) => onViewfinder(project.id, next)} onPreview={() => onPreview(project.id)} />
+          </Section>
+        </>
+      )}
+
+      <div className="flex gap-2">
+        <button className="rounded-md bg-orange px-3 py-1.5 text-sm font-medium text-lacquer hover:brightness-110" onClick={() => onPlace(project.id)}>
+          Place on the board
+        </button>
+        {project.id.startsWith('job-') && (
+          <button className="rounded-md px-3 py-1.5 text-sm text-ash hover:bg-cell-raised hover:text-rice" onClick={() => onSelect('intro')}>
+            Back to intro
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ExperienceList({ rows, onSelect }: { rows: ExperienceRow[]; onSelect: (id: string) => void }) {
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {rows.map((row) => (
+        <li key={row.id}>
+          <button
+            type="button"
+            className="flex w-full items-center gap-3 rounded-lg bg-cell-raised p-1.5 pr-2 text-left hover:bg-lacquer"
+            onClick={() => onSelect(row.id)}
+          >
+            <div className="relative h-10 w-14 shrink-0 overflow-hidden rounded-md bg-lacquer">
+              {row.thumbnail ? <Image src={row.thumbnail} alt="" fill sizes="56px" className="object-cover" /> : null}
+            </div>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm">{row.role}</span>
+              <span className="block truncate text-xs text-ash">
+                {row.title}
+                {row.onIntro ? ' · on the intro' : ' · older role'}
+                {row.placed ? ' · on the board' : ''}
+              </span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function TrayList({
+  title,
+  hint,
+  items,
+  onPlace,
+  onSelect,
+}: {
+  title: string;
+  hint?: string;
+  items: { id: string; title: string; thumbnail?: string; note?: string }[];
+  onPlace: (id: string) => void;
+  onSelect: (id: string) => void;
+}) {
+  const editable = (id: string) => id !== 'intro' && id !== 'search' && id !== 'contact';
+  return (
+    <Section title={title} hint={hint}>
+      {items.length === 0 ? (
+        <p className="text-xs text-ash">
+          {title.startsWith('Unplaced') ? 'Everything else is on the board.' : 'Every role is on the board. Select the intro to edit one.'}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {items.map((item) => (
+            <li key={item.id} className="flex items-center gap-2 rounded-lg bg-cell-raised p-1.5 pr-2">
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
+                onClick={() => onSelect(item.id)}
+                disabled={!editable(item.id)}
+              >
+                <div className="relative h-10 w-14 shrink-0 overflow-hidden rounded-md bg-lacquer">
+                  {item.thumbnail ? <Image src={item.thumbnail} alt="" fill sizes="56px" className="object-cover" /> : null}
+                </div>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm">{item.title}</span>
+                  {item.note && <span className="block truncate text-xs text-ash">{item.note}</span>}
+                </span>
+              </button>
+              <button className="rounded-md px-2 py-1 text-xs text-orange hover:bg-lacquer" onClick={() => onPlace(item.id)}>
+                Place
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 const IMAGE_FILE = /\.(png|jpe?g|webp|avif|gif)$/i;
 
 /**
@@ -277,7 +434,8 @@ function FileShelf({
   defaultThumbnail?: string;
   thumbnail?: string;
   viewfinder: ViewfinderItem[];
-  onThumbnail: (src: string) => void;
+  /** Set when the card is on the board; framing lives in the layout. */
+  onThumbnail?: (src: string) => void;
   onViewfinder: (src: string) => void;
   onUpload: (files: FileList) => Promise<string[]>;
 }) {
@@ -330,7 +488,7 @@ function FileShelf({
               )}
             </div>
             <div className="flex gap-1">
-              {image && (
+              {image && onThumbnail && (
                 <ShelfButton active={isThumbnail} onClick={() => onThumbnail(src)} label={isThumbnail ? 'The thumbnail' : 'Use as thumbnail'}>
                   Thumb
                 </ShelfButton>

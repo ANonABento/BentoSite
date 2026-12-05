@@ -1,4 +1,4 @@
-export { countContentCards, filterCards } from './cardPoolFilter';
+export { countContentCards, filterCards, toolFilters } from './cardPoolFilter';
 export { startsOnInteractiveControl } from './gestureTargets';
 export { isEditableTarget } from './keyboard';
 export {

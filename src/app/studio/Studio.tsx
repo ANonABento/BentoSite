@@ -6,7 +6,8 @@
  * visible. Drag a card to move it, drag its edges to resize it; cards it
  * lands on step aside to the nearest free spot. The tile wraps: drag a card
  * over an edge and it hangs into the next copy, showing up on the opposite
- * side too. The inspector frames the selected card. Save writes
+ * side too. The inspector frames the selected card. The intro lists each
+ * experience as its own card, so its photos can be added there. Save writes
  * src/content/layout.json.
  */
 
@@ -39,8 +40,9 @@ import { CONTACT, INTRO, makeRenderCard } from '../_components/ProjectsGridClien
 import { AnimatePresence } from 'framer-motion';
 import { Viewfinder } from '@/components/Viewfinder/Viewfinder';
 import type { ViewfinderItem, ViewfinderProject } from '@/components/Viewfinder/types';
-import { Inspector } from './Inspector';
+import { Inspector, type ExperienceRow } from './Inspector';
 import { useLayoutHistory } from './useLayoutHistory';
+import { kindOf } from './ViewfinderEditor';
 
 const THEME = THEMES.premium;
 /** How much of the neighbouring copies shows around the tile, in px. */
@@ -303,6 +305,16 @@ export function Studio({
   );
 
   // ---- uploads -----------------------------------------------------------------
+  /** An upload onto an experience joins its gallery. Save writes that list onto the experience. */
+  const noteJobUpload = useCallback((projectId: string, src: string) => {
+    const item: ViewfinderItem = { kind: kindOf(src), src };
+    setViewfinders((all) => {
+      const current = all[projectId];
+      if (!current || current.items.some((entry) => entry.src === src)) return all;
+      return { ...all, [projectId]: { custom: true, items: [...current.items, item] } };
+    });
+  }, []);
+
   const upload = useCallback(
     async (projectId: string, files: FileList | File[]) => {
       const uploaded: string[] = [];
@@ -311,17 +323,18 @@ export function Studio({
         form.set('project', projectId);
         form.set('file', file);
         const res = await fetch('/api/studio/upload', { method: 'POST', body: form });
-        const body = await res.json();
+        const body = await res.json().catch(() => ({ error: 'Upload failed' }));
         if (!res.ok) {
           say(body.error ?? 'Upload failed', 'error');
           continue;
         }
         uploaded.push(body.src);
         setFiles((all) => ({ ...all, [projectId]: [...(all[projectId] ?? []), body.src] }));
+        if (projectId.startsWith('job-')) noteJobUpload(projectId, body.src);
       }
       return uploaded;
     },
-    [say],
+    [say, noteJobUpload],
   );
 
   const uploadToCard = useCallback(
@@ -355,14 +368,15 @@ export function Studio({
       });
       if (!res.ok) return say((await res.json()).error ?? 'Save failed', 'error');
       setSavedViewfinders((all) => ({ ...all, [id]: edit }));
-      saved.push(`${id}.json`);
+      const label = id.startsWith('job-') ? 'portfolio.json' : `${id}.json`;
+      if (!saved.includes(label)) saved.push(label);
     }
     if (saved.length) say(`Saved ${saved.join(', ')}.`);
   }, [layoutDirty, layout, markSaved, changedViewfinders, viewfinders, say]);
 
   const editViewfinder = useCallback(
     (id: string, items: ViewfinderItem[] | null) =>
-      setViewfinders((all) => ({ ...all, [id]: items ? { custom: true, items } : { custom: false, items: viewfinderDefaults[id] } })),
+      setViewfinders((all) => ({ ...all, [id]: items ? { custom: true, items } : { custom: false, items: viewfinderDefaults[id] ?? [] } })),
     [viewfinderDefaults],
   );
 
@@ -464,8 +478,25 @@ export function Studio({
     n.x < tileW + MARGIN && n.x + n.width > -MARGIN && n.y < tileH + MARGIN && n.y + n.height > -MARGIN;
   const unplaced = [
     ...[INTRO.id, LAYOUT_SEARCH_ID, CONTACT.id].filter((id) => !layout.cards.some((c) => c.id === id)).map((id) => ({ id, title: id === LAYOUT_SEARCH_ID ? 'Search card' : id === INTRO.id ? 'Intro' : 'Contact', thumbnail: undefined as string | undefined })),
-    ...projects.filter((p) => !layout.cards.some((c) => c.id === p.id)),
+    ...projects
+      .filter((p) => !layout.cards.some((c) => c.id === p.id))
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        thumbnail: p.thumbnail ?? files[p.id]?.find((file) => IMAGE_FILE.test(file)),
+        note: p.id.startsWith('job-') ? p.description?.split('. ')[0] : undefined,
+      })),
   ];
+  const experiences: ExperienceRow[] = projects
+    .filter((p) => p.id.startsWith('job-'))
+    .map((p, index) => ({
+      id: p.id,
+      title: p.title,
+      role: p.description?.split('. ')[0] ?? p.title,
+      thumbnail: layout.cards.find((c) => c.id === p.id)?.look?.image ?? p.thumbnail ?? files[p.id]?.find((file) => IMAGE_FILE.test(file)),
+      placed: layout.cards.some((c) => c.id === p.id),
+      onIntro: index < 4,
+    }));
   const displaced = drag?.moved
     ? new Set(view.cards.filter((c) => { const before = layout.cards.find((b) => b.id === c.id); return c.id !== drag.id && before && (before.col !== c.col || before.row !== c.row); }).map((c) => c.id))
     : new Set<string>();
@@ -590,18 +621,20 @@ export function Studio({
         <Inspector
           layout={layout}
           card={selectedCard}
-          project={selectedCard ? projectById.get(selectedCard.id) ?? null : null}
+          project={selected ? projectById.get(selected) ?? null : null}
+          experiences={experiences}
           unplaced={unplaced}
           holes={gaps.length}
           onClose={() => setSelected(null)}
+          onSelect={setSelected}
           onResize={resize}
           onLook={setLook}
           onUnplace={unplace}
           onPlace={placeFromTray}
           onUpload={upload}
           onResizeTile={resizeTile}
-          files={selectedCard ? files[selectedCard.id] ?? [] : []}
-          viewfinder={selectedCard ? viewfinders[selectedCard.id] ?? null : null}
+          files={selected ? files[selected] ?? [] : []}
+          viewfinder={selected ? viewfinders[selected] ?? null : null}
           onViewfinder={editViewfinder}
           onPreview={setPreview}
         />
