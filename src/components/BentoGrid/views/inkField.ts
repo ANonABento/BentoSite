@@ -23,9 +23,20 @@ const AMBIENT = 0.4;
 const VEL_RATE = 1.6 - TEMPO * 1.2;
 const DYE_RATE = 0.45 + TEMPO * 0.9;
 const CURL = 6 + TEMPO * 26;
-const PRESSURE_ITERATIONS = 20;
-// The ink texture's cap, in texels (about a 2K screen at one texel per CSS pixel).
+// Quality levels, stepped down when frames run slow while the ink moves (an older or battery-saving
+// machine): the flow grid's size (1/n of the screen), the ink's (fraction of full resolution, capped
+// at about a 2K screen) and the pressure solver's iterations.
+const LEVELS = [
+  { flow: 2, ink: 1, iterations: 20 },
+  { flow: 2, ink: 0.6, iterations: 14 },
+  { flow: 3, ink: 0.5, iterations: 10 },
+];
 const MAX_DYE_TEXELS = 2_400_000;
+// Step down when the average frame takes longer than this (ms) over STEP_FRAMES moving frames.
+const SLOW_FRAME_MS = 24;
+const STEP_FRAMES = 45;
+// The breathing base has features hundreds of pixels wide, so it's drawn at 1/8 resolution and stretched.
+const BASE_DIVISOR = 8;
 // After this long without a stroke the dye has faded to nothing, so the sim can sleep.
 const SLEEP_AFTER_MS = 9000;
 // Asleep, the base colour only breathes, so a few frames a second is plenty.
@@ -69,8 +80,6 @@ float fbm(vec2 p) { float v = 0.0; float a = 0.5; for (int i = 0; i < 4; i++) { 
 uniform vec2 uCss; uniform vec2 uCam; uniform float uZoom; uniform float uTime;
 const vec3 deep = vec3(0.10, 0.065, 0.16);
 const vec3 plum = vec3(0.24, 0.14, 0.40);
-const vec3 violet = vec3(0.62, 0.45, 0.98);
-const vec3 lilac = vec3(0.88, 0.80, 1.0);
 vec2 worldAt(vec2 uv) { vec2 screen = vec2(uv.x, 1.0 - uv.y) * uCss; return (screen - uCss * 0.5) / max(uZoom, 0.001) - uCam; }
 // Still, or barely breathing: a slow, faint swell locked to the board.
 vec3 baseAt(vec2 w) {
@@ -78,6 +87,9 @@ vec3 baseAt(vec2 w) {
   return mix(deep, plum, clamp(0.25 + breath * 1.4, 0.0, 1.0));
 }
 `;
+
+const BASE_FS = `${HEAD}${BASE}
+void main() { o = vec4(baseAt(worldAt(vUv)), 1.0); }`;
 
 const NEIGHBOURS = `${HEAD}
 void main() { o = vec4(solid(vL), solid(vR), solid(vT), solid(vB)); }`;
@@ -161,17 +173,20 @@ uniform sampler2D uSource; uniform float uValue;
 void main() { o = texture(uSource, vUv) * uValue; }`;
 
 const SPLAT = `${HEAD}
-uniform sampler2D uTarget; uniform vec2 uPoint; uniform vec4 uValue; uniform float uRadius; uniform float uAspect; uniform float uRadial; uniform float uMasked;
+uniform vec2 uPoint; uniform vec4 uValue; uniform float uRadius; uniform float uAspect; uniform float uRadial; uniform float uMasked;
 void main() {
   vec2 p = vUv - uPoint;
   p.x *= uAspect;
   // uRadial pushes outward from the point: the pointer pressing on a card squeezes the seams around it.
   vec4 add = uValue + vec4(normalize(p + 1e-6) * uRadial, 0.0, 0.0);
-  o = texture(uTarget, vUv) + exp(-dot(p, p) / uRadius) * add * (1.0 - solid(vUv) * uMasked);
+  // Blended onto the target (ONE, ONE) and drawn only inside the splat's box.
+  o = exp(-dot(p, p) / uRadius) * add * (1.0 - solid(vUv) * uMasked);
 }`;
 
-const SHOW = `${HEAD}${BASE}
-uniform sampler2D uDye;
+const SHOW = `${HEAD}
+uniform sampler2D uDye; uniform sampler2D uBase; uniform vec2 uCss;
+const vec3 violet = vec3(0.62, 0.45, 0.98);
+const vec3 lilac = vec3(0.88, 0.80, 1.0);
 uniform vec2 uTexel;
 void main() {
   // A light blur (about two pixels) melts the half-resolution flow's blocks inside narrow seams.
@@ -183,7 +198,7 @@ void main() {
   // that swirl together marble instead of reading as one flat violet.
   float tint = clamp(s.g / max(d, 0.02), -1.0, 1.0);
   // A wide, soft average for a glow around the ink (no fine slopes, so no speckle).
-  vec2 e = uTexel * 14.0;
+  vec2 e = 14.0 / uCss;
   float halo = (texture(uDye, vUv + vec2(e.x, 0.0)).r + texture(uDye, vUv - vec2(e.x, 0.0)).r
               + texture(uDye, vUv + vec2(0.0, e.y)).r + texture(uDye, vUv - vec2(0.0, e.y)).r
               + texture(uDye, vUv + e).r + texture(uDye, vUv - e).r
@@ -195,7 +210,7 @@ void main() {
   vec3 blue = vec3(0.40, 0.44, 1.0);
   vec3 indigo = vec3(0.17, 0.10, 0.38);
   vec3 body = mix(violet, tint > 0.0 ? magenta : blue, smoothstep(0.1, 0.8, abs(tint)) * 0.85);
-  vec3 col = baseAt(worldAt(vUv));
+  vec3 col = texture(uBase, vUv).rgb;
   col += body * (1.0 - exp(-max(halo, 0.0) * 1.4)) * 0.07;
   // Thin wisps are deep indigo, the body is the stroke's colour, the densest cores glow lilac.
   col = mix(col, mix(indigo, body * 0.8, smoothstep(0.1, 0.45, a)), smoothstep(0.02, 0.18, a));
@@ -258,6 +273,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     scale: program(SCALE),
     splat: program(SPLAT),
     show: program(SHOW),
+    base: program(BASE_FS),
   };
   const dispose = () => {
     for (const p of programs) gl.deleteProgram(p);
@@ -320,20 +336,23 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   let H = 0;
   let sw = 0;
   let sh = 0;
-  let solidMap: Target, wallMap: Target, divergence: Target, curl: Target;
+  let level = 0;
+  let solidMap: Target, wallMap: Target, divergence: Target, curl: Target, baseMap: Target;
   let vel: Double, dye: Double, pressure: Double;
   const build = (w: number, h: number) => {
     freeTargets();
     W = w;
     H = h;
-    sw = Math.max(32, Math.round(w / 2));
-    sh = Math.max(32, Math.round(h / 2));
+    const q = LEVELS[level];
+    sw = Math.max(32, Math.round(w / q.flow));
+    sh = Math.max(32, Math.round(h / q.flow));
+    baseMap = target(Math.max(8, Math.ceil(w / BASE_DIVISOR)), Math.max(8, Math.ceil(h / BASE_DIVISOR)));
     solidMap = target(sw, sh);
     wallMap = target(sw, sh);
     divergence = target(sw, sh);
     curl = target(sw, sh);
     vel = double(sw, sh);
-    const k = Math.min(1, Math.sqrt(MAX_DYE_TEXELS / (w * h)));
+    const k = Math.min(q.ink, Math.sqrt(MAX_DYE_TEXELS / (w * h)));
     dye = double(Math.max(32, Math.round(w * k)), Math.max(32, Math.round(h * k)));
     pressure = double(sw, sh);
     wallsKey = '';
@@ -407,15 +426,29 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   const splat = (into: Double, x: number, y: number, value: [number, number, number, number], radiusPx: number, radial = 0) => {
     const p = P.splat;
     bind(p);
-    tex(p, 'uTarget', into.read);
     gl.uniform2f(p.u('uPoint'), x / W, 1 - y / H);
     gl.uniform4f(p.u('uValue'), ...value);
     gl.uniform1f(p.u('uRadius'), (radiusPx / H) ** 2);
     gl.uniform1f(p.u('uAspect'), W / H);
     gl.uniform1f(p.u('uRadial'), radial);
     gl.uniform1f(p.u('uMasked'), into === dye ? 0 : 1);
-    draw(into.write);
-    into.swap();
+    // Past three radii the gaussian is nothing, so only that box is drawn, added onto the field in place.
+    const t = into.read;
+    const kx = t.w / W;
+    const ky = t.h / H;
+    const r3 = radiusPx * 3;
+    const x0 = Math.max(0, Math.floor((x - r3) * kx));
+    const y0 = Math.max(0, Math.floor((H - y - r3) * ky));
+    const x1 = Math.min(t.w, Math.ceil((x + r3) * kx));
+    const y1 = Math.min(t.h, Math.ceil((H - y + r3) * ky));
+    if (x1 <= x0 || y1 <= y0) return;
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(x0, y0, x1 - x0, y1 - y0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    draw(t);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
   };
 
   const advect = (field: Double, dt: number, rate: number, scale: number, shift: [number, number]) => {
@@ -463,7 +496,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     const pressureUnit = unit;
     gl.uniform1i(P.pressure.u('uPressure'), pressureUnit);
     gl.activeTexture(gl.TEXTURE0 + pressureUnit);
-    for (let i = 0; i < PRESSURE_ITERATIONS; i++) {
+    for (let i = 0; i < LEVELS[level].iterations; i++) {
       gl.bindTexture(gl.TEXTURE_2D, pressure.read.tex);
       draw(pressure.write);
       pressure.swap();
@@ -501,14 +534,19 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   };
 
   const show = (cam: Camera, now: number) => {
+    const b = P.base;
+    bind(b);
+    gl.uniform2f(b.u('uCss'), W, H);
+    gl.uniform2f(b.u('uCam'), cam.x, cam.y);
+    gl.uniform1f(b.u('uZoom'), cam.zoom);
+    gl.uniform1f(b.u('uTime'), now / 1000);
+    draw(baseMap);
     const p = P.show;
     bind(p);
+    tex(p, 'uBase', baseMap);
     gl.uniform2f(p.u('uTexel'), 1 / dye.read.w, 1 / dye.read.h);
     tex(p, 'uDye', dye.read);
     gl.uniform2f(p.u('uCss'), W, H);
-    gl.uniform2f(p.u('uCam'), cam.x, cam.y);
-    gl.uniform1f(p.u('uZoom'), cam.zoom);
-    gl.uniform1f(p.u('uTime'), now / 1000);
     draw(null);
   };
 
@@ -521,6 +559,8 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   let shownAt = 0;
   let shownCam = '';
   let lastCam: Camera | null = null;
+  // Frame times while the ink moves, for stepping the quality down.
+  const pace = { frames: 0, total: 0 };
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const frame = (now: number) => {
@@ -547,7 +587,8 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
       build(w, h);
       resized = true;
     }
-    const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60;
+    const frameMs = last ? now - last : 0;
+    const dt = last ? Math.min(frameMs / 1000, 1 / 30) : 1 / 60;
     last = now;
     // Where each cell's board point was last frame, in uv: the sim follows the camera.
     let scale = 1;
@@ -574,6 +615,19 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     if (wasAwake && !awake) clear(vel.read, vel.write, dye.read, dye.write, pressure.read, pressure.write);
 
     if (awake) {
+      // A machine that can't keep up gets a cheaper level (this starts the ink afresh, once or twice).
+      if (wasAwake && frameMs > 0) {
+        pace.frames++;
+        pace.total += Math.min(frameMs, 100);
+      }
+      if (pace.frames >= STEP_FRAMES) {
+        if (pace.total / pace.frames > SLOW_FRAME_MS && level < LEVELS.length - 1) {
+          level++;
+          build(w, h);
+        }
+        pace.frames = 0;
+        pace.total = 0;
+      }
       drawWalls(cam);
       step(dt, scale, shift, cam.zoom, stroke);
     }
