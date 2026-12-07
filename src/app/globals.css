@@ -390,3 +390,9 @@ html.prologue-pending body::after {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
 }
+
+/* While the ink runs under the tray, a filtered-out card is only a faint ghost, so the ink that fills
+   its space reads as open room rather than a dark box. */
+:root[data-board-ink] .board-card-dimmed {
+  opacity: 0.08;
+}

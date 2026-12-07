@@ -380,6 +380,24 @@ export function DesktopCanvasView({
 
   const navigableLayouts = useMemo(() => navigable(displayLayouts), [displayLayouts]);
 
+  // Walls for the liquid under the tray: every card on the board, the search card where it's drawn
+  // included, except the ones the filter dims and the empty search docks, so it routes through the
+  // seams and opens into dimmed cards.
+  const solids = useMemo(() => {
+    const rects: Rect[] = [];
+    displayLayouts.forEach((layout, id) => {
+      if (id.startsWith(SEARCH_DOCK_PREFIX)) return;
+      const data = board.cardDataMap.get(id);
+      if (data && board.dimmed.has(data.id)) return;
+      rects.push(layout);
+    });
+    return rects;
+  }, [displayLayouts, board.cardDataMap, board.dimmed]);
+  const solidsRef = useRef<Rect[] | null>(solids);
+  useEffect(() => {
+    solidsRef.current = solids;
+  }, [solids]);
+
   const selectCard = useCallback((card: CardData, origin?: Rect) => onCardSelect?.(card, origin), [onCardSelect]);
 
   const cardNavigation = useCardNavigation({
@@ -528,7 +546,7 @@ export function DesktopCanvasView({
     >
       {/* Canvas layer — clips the transformed card grid. The field sits in the walls. */}
       <div className="absolute inset-0 isolate overflow-hidden">
-        <BoardField cameraRef={cameraRef} />
+        <BoardField cameraRef={cameraRef} solidsRef={solidsRef} />
         <div
           className="board-layer absolute will-change-transform"
           style={{
