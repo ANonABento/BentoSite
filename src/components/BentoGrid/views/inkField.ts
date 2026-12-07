@@ -23,14 +23,33 @@ const AMBIENT = 0.4;
 const VEL_RATE = 1.6 - TEMPO * 1.2;
 const DYE_RATE = 0.45 + TEMPO * 0.9;
 const CURL = 6 + TEMPO * 26;
-// Quality levels, stepped down when frames run slow while the ink moves (an older or battery-saving
-// machine): the flow grid's size (1/n of the screen), the ink's (fraction of full resolution, capped
-// at about a 2K screen) and the pressure solver's iterations.
-const LEVELS = [
-  { flow: 2, ink: 1, iterations: 20 },
-  { flow: 2, ink: 0.6, iterations: 14 },
-  { flow: 3, ink: 0.5, iterations: 10 },
+// Quality levels. The flow grid's size (1/n of the screen), the ink's (fraction of full resolution,
+// capped at about a 2K screen), the pressure solver's iterations, and how often the sim steps (every
+// frame, or every other frame with the picture reprojected in between). The last level has no sim at
+// all: only the breathing base and a soft glow that follows the pointer. A machine starts at the level
+// its hardware suggests (startLevel) and steps down when frames run slow while the ink moves.
+type Level = { flow: number; ink: number; iterations: number; every: number; sim: boolean };
+const LEVELS: Level[] = [
+  { flow: 2, ink: 1, iterations: 20, every: 1, sim: true },
+  { flow: 2, ink: 0.6, iterations: 14, every: 1, sim: true },
+  { flow: 3, ink: 0.5, iterations: 10, every: 2, sim: true },
+  { flow: 16, ink: 0.02, iterations: 0, every: 1, sim: false },
 ];
+const FLOOR = LEVELS.length - 1;
+
+/** Where to start, from what the browser says about the machine. */
+function startLevel(renderer: string): number {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  // Phones and tablets (no hover, coarse pointer), and software rendering: no sim.
+  if (window.matchMedia('(hover: none), (pointer: coarse)').matches) return FLOOR;
+  if (/swiftshader|llvmpipe|softpipe|basic render|software/i.test(renderer)) return FLOOR;
+  const cores = nav.hardwareConcurrency || 4;
+  const memory = nav.deviceMemory ?? 8;
+  if (cores <= 2 || memory <= 2) return 2;
+  // Few cores, little memory or an Intel GPU (integrated): skip the top level.
+  if (cores <= 4 || memory <= 4 || /intel/i.test(renderer)) return 1;
+  return 0;
+}
 const MAX_DYE_TEXELS = 2_400_000;
 // Step down when the median frame takes longer than this (ms) over STEP_FRAMES moving frames. The
 // median, over about two seconds, so a burst of jank (a filter fading thirty cards, a big re-render)
@@ -187,24 +206,28 @@ void main() {
 
 const SHOW = `${HEAD}
 uniform sampler2D uDye; uniform sampler2D uBase; uniform vec2 uCss;
+// uView: on a frame the sim skips, where the ink last drawn now sits (scale, shift), so it stays on
+// the board while the camera moves. uGlow: the no-sim level's pointer glow (uv, strength, radius).
+uniform vec3 uView; uniform vec4 uGlow;
 const vec3 violet = vec3(0.62, 0.45, 0.98);
 const vec3 lilac = vec3(0.88, 0.80, 1.0);
 uniform vec2 uTexel;
 void main() {
   // A light blur (about two pixels) melts the half-resolution flow's blocks inside narrow seams.
+  vec2 uv = 0.5 + (vUv - 0.5) * uView.x + uView.yz;
   vec2 q = uTexel * 1.3;
-  vec4 s = (texture(uDye, vUv) * 2.0 + texture(uDye, vUv + q) + texture(uDye, vUv - q)
-          + texture(uDye, vUv + vec2(q.x, -q.y)) + texture(uDye, vUv + vec2(-q.x, q.y))) / 6.0;
+  vec4 s = (texture(uDye, uv) * 2.0 + texture(uDye, uv + q) + texture(uDye, uv - q)
+          + texture(uDye, uv + vec2(q.x, -q.y)) + texture(uDye, uv + vec2(-q.x, q.y))) / 6.0;
   float d = max(s.r, 0.0);
   // Each stroke carries a tint in g (scaled by its amount): leaning magenta or blue, so trails
   // that swirl together marble instead of reading as one flat violet.
   float tint = clamp(s.g / max(d, 0.02), -1.0, 1.0);
   // A wide, soft average for a glow around the ink (no fine slopes, so no speckle).
   vec2 e = 14.0 / uCss;
-  float halo = (texture(uDye, vUv + vec2(e.x, 0.0)).r + texture(uDye, vUv - vec2(e.x, 0.0)).r
-              + texture(uDye, vUv + vec2(0.0, e.y)).r + texture(uDye, vUv - vec2(0.0, e.y)).r
-              + texture(uDye, vUv + e).r + texture(uDye, vUv - e).r
-              + texture(uDye, vUv + vec2(e.x, -e.y)).r + texture(uDye, vUv + vec2(-e.x, e.y)).r) / 8.0;
+  float halo = (texture(uDye, uv + vec2(e.x, 0.0)).r + texture(uDye, uv - vec2(e.x, 0.0)).r
+              + texture(uDye, uv + vec2(0.0, e.y)).r + texture(uDye, uv - vec2(0.0, e.y)).r
+              + texture(uDye, uv + e).r + texture(uDye, uv - e).r
+              + texture(uDye, uv + vec2(e.x, -e.y)).r + texture(uDye, uv + vec2(-e.x, e.y)).r) / 8.0;
   // One brightness rule everywhere: nothing depends on where the walls are, so corners and
   // crossings can't come out as squares.
   float a = 1.0 - exp(-d * 2.2);
@@ -218,6 +241,9 @@ void main() {
   col = mix(col, mix(indigo, body * 0.8, smoothstep(0.1, 0.45, a)), smoothstep(0.02, 0.18, a));
   col = mix(col, body, smoothstep(0.35, 0.75, a) * 0.9);
   col = mix(col, lilac, smoothstep(0.88, 1.0, a) * 0.3);
+  vec2 g = vUv - uGlow.xy;
+  g.x *= uCss.x / uCss.y;
+  col += violet * uGlow.z * exp(-dot(g, g) / (uGlow.w * uGlow.w)) * 0.3;
   o = vec4(col, 1.0);
 }`;
 
@@ -338,7 +364,25 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   let H = 0;
   let sw = 0;
   let sh = 0;
-  let level = 0;
+  // Chrome masks RENDERER ("WebKit WebGL"); its debug extension has the real GPU name. Firefox's
+  // RENDERER is already useful (and it warns about the extension), so that's only asked when needed.
+  let renderer = String(gl.getParameter(gl.RENDERER) ?? '');
+  if (/^webkit/i.test(renderer)) {
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    if (info) renderer = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL) ?? renderer);
+  }
+  let level = startLevel(renderer);
+  // On battery (where the browser says so), start a level lower.
+  const battery = (navigator as Navigator & { getBattery?: () => Promise<{ charging: boolean }> }).getBattery;
+  battery
+    ?.call(navigator)
+    .then((b) => {
+      if (!b.charging && level < 2 && !stopped) {
+        level++;
+        if (W) build(W, H, true);
+      }
+    })
+    .catch(() => {});
   let solidMap: Target, wallMap: Target, divergence: Target, curl: Target, baseMap: Target;
   let vel: Double, dye: Double, pressure: Double;
   // keep: carry the ink and its flow over into the new targets (a quality step), rather than starting afresh.
@@ -553,7 +597,7 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     }
   };
 
-  const show = (cam: Camera, now: number) => {
+  const show = (cam: Camera, now: number, view: [number, number, number], glow: [number, number, number, number]) => {
     const b = P.base;
     bind(b);
     gl.uniform2f(b.u('uCss'), W, H);
@@ -567,6 +611,8 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
     gl.uniform2f(p.u('uTexel'), 1 / dye.read.w, 1 / dye.read.h);
     tex(p, 'uDye', dye.read);
     gl.uniform2f(p.u('uCss'), W, H);
+    gl.uniform3f(p.u('uView'), ...view);
+    gl.uniform4f(p.u('uGlow'), ...glow);
     draw(null);
   };
 
@@ -579,6 +625,10 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
   let shownAt = 0;
   let shownCam = '';
   let lastCam: Camera | null = null;
+  let frameNo = 0;
+  let steppedAt = 0;
+  let glowAt = -Infinity;
+  const glow = { x: 0, y: 0, amt: 0 };
   // Frame times while the ink moves, for stepping the quality down.
   const pace: number[] = [];
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -607,15 +657,19 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
       build(w, h);
       resized = true;
     }
+    if (resized && !glow.amt) {
+      glow.x = w / 2;
+      glow.y = h / 2;
+    }
     const frameMs = last ? now - last : 0;
-    const dt = last ? Math.min(frameMs / 1000, 1 / 30) : 1 / 60;
     last = now;
-    // Where each cell's board point was last frame, in uv: the sim follows the camera.
+    const q = LEVELS[level];
+    // Since the sim's last step: where each cell's board point was then, in uv (the sim follows the
+    // camera), and the stroke, the pointer's move over the board, so a scroll or pinch under a still
+    // pointer sweeps it across the ink too. A drag carries the board with the pointer, so there the
+    // move on screen counts instead (whichever is longer).
     let scale = 1;
     let shift: [number, number] = [0, 0];
-    // The stroke: the pointer's move over the board, so a scroll or pinch under a still pointer
-    // sweeps it across the ink too. A drag carries the board with the pointer, so there the move
-    // on screen counts instead (whichever is longer).
     let stroke: [number, number] = [pointer.x - pointer.lx, pointer.y - pointer.ly];
     if (lastCam) {
       const z0 = lastCam.zoom;
@@ -626,37 +680,60 @@ export function runInk(canvas: HTMLCanvasElement, cameraRef: RefObject<Camera>, 
       const by = ((pointer.y - H / 2) / z1 - cam.y - ((pointer.ly - H / 2) / z0 - lastCam.y)) * z1;
       if (Math.hypot(bx, by) > Math.hypot(stroke[0], stroke[1])) stroke = [bx, by];
     }
-    lastCam = { x: cam.x, y: cam.y, zoom: cam.zoom };
     if (!pointer.inside || !pointer.seen) stroke = [0, 0];
 
-    if (!reduced.matches && (pointer.clicks.length || Math.hypot(stroke[0], stroke[1]) > 0.5)) stirredAt = now;
+    const moving = !reduced.matches && (pointer.clicks.length > 0 || Math.hypot(stroke[0], stroke[1]) > 0.5);
+    if (moving) stirredAt = now;
     const wasAwake = awake;
-    awake = !reduced.matches && now - stirredAt < SLEEP_AFTER_MS;
+    awake = q.sim && !reduced.matches && now - stirredAt < SLEEP_AFTER_MS;
     if (wasAwake && !awake) clear(vel.read, vel.write, dye.read, dye.write, pressure.read, pressure.write);
 
-    if (awake) {
-      // A machine that can't keep up gets a cheaper level (at most twice); the ink carries over.
-      if (wasAwake && frameMs > 0) pace.push(frameMs);
-      if (pace.length >= STEP_FRAMES) {
-        pace.sort((a, b) => a - b);
-        if (pace[pace.length >> 1] > SLOW_FRAME_MS && level < LEVELS.length - 1) {
-          level++;
-          build(w, h, true);
-        }
-        pace.length = 0;
+    // A machine that can't keep up gets a cheaper level (the ink carries over).
+    if (awake && wasAwake && frameMs > 0) pace.push(frameMs);
+    if (pace.length >= STEP_FRAMES) {
+      pace.sort((x, y) => x - y);
+      if (pace[pace.length >> 1] > SLOW_FRAME_MS && level < FLOOR) {
+        level++;
+        build(w, h, true);
       }
+      pace.length = 0;
+    }
+
+    // At the cheaper levels the sim steps every other frame; between steps the last picture is
+    // reprojected through the camera instead.
+    frameNo++;
+    const stepNow = awake && frameNo % q.every === 0;
+    if (stepNow) {
+      const dt = Math.min((now - (steppedAt || now - 16)) / 1000, 1 / 20);
       drawWalls(cam);
       step(dt, scale, shift, cam.zoom, stroke);
+      steppedAt = now;
     }
-    pointer.lx = pointer.x;
-    pointer.ly = pointer.y;
-    pointer.clicks.length = 0;
+    if (stepNow || !awake) {
+      lastCam = { x: cam.x, y: cam.y, zoom: cam.zoom };
+      pointer.lx = pointer.x;
+      pointer.ly = pointer.y;
+      pointer.clicks.length = 0;
+    }
+
+    // The no-sim level's glow eases toward the pointer while it moves, and fades when it stops.
+    if (!q.sim) {
+      if (moving) glowAt = now;
+      const target = pointer.inside && now - glowAt < 1200 ? 1 : 0;
+      glow.amt += (target - glow.amt) * Math.min(1, (frameMs || 16) / 180);
+      glow.x += (pointer.x - glow.x) * Math.min(1, (frameMs || 16) / 90);
+      glow.y += (pointer.y - glow.y) * Math.min(1, (frameMs || 16) / 90);
+      if (glow.amt < 0.003) glow.amt = 0;
+    }
+    const glowing = !q.sim && glow.amt > 0;
 
     // Asleep, draw only when the camera moves, and otherwise a few times a second for the breathing.
     const camKey = `${cam.x},${cam.y},${cam.zoom}`;
     const breathe = !reduced.matches && now - shownAt >= SLEEP_FRAME_MS;
-    if (awake || resized || camKey !== shownCam || breathe) {
-      show(cam, reduced.matches ? 8000 : now);
+    if (awake || glowing || resized || camKey !== shownCam || breathe) {
+      const view: [number, number, number] = stepNow || !awake ? [1, 0, 0] : [scale, shift[0], shift[1]];
+      const radius = (150 * Math.min(1.4, Math.max(0.6, cam.zoom))) / H;
+      show(cam, reduced.matches ? 8000 : now, view, [glow.x / W, 1 - glow.y / H, glow.amt, radius]);
       shownAt = now;
       shownCam = camKey;
     }
