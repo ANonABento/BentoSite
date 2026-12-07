@@ -107,7 +107,7 @@ export const DesktopCardLayer = memo(function DesktopCardLayer({
             <div
               key={key}
               // A filtered-out card loses its colour rather than turning see-through, so the tray doesn't muddy it.
-              className={faded ? 'opacity-30 [filter:grayscale(1)_brightness(0.6)] transition-[filter,opacity] duration-500' : undefined}
+              className={faded ? 'board-card-dimmed opacity-30 [filter:grayscale(1)_brightness(0.6)] transition-[filter,opacity] duration-500' : undefined}
               style={{ pointerEvents: faded ? 'none' : undefined }}
             >
               {renderCard(
